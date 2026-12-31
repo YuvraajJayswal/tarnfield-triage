@@ -3,31 +3,41 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{% block title %}Tarnfield Underwriting Triage{% endblock %}</title>
+  <title>{% block title %}Tarnfield Underwriting Workbench{% endblock %}</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <a class="topbar-brand" href="/dashboard">Tarnfield Underwriting Workbench</a>
+    <a class="topbar-brand" href="/dashboard">
+      <svg class="icon-svg" style="width:20px;height:20px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        <path d="m9 12 2 2 4-4"/>
+      </svg>
+      <span>Tarnfield Underwriting</span>
+    </a>
     {% if user %}
-    <nav class="topbar-nav">
+    <nav class="topbar-nav" aria-label="Primary navigation">
       <a href="/dashboard">Dashboard</a>
       {% if user.role != 'COMPLIANCE' %}
       <a href="/submissions/new">New Submission</a>
       {% endif %}
       <a href="/audit">Audit &amp; Compliance</a>
-      <a href="/evaluation">Evaluation</a>
+      <a href="/evaluation">Accuracy Evaluation</a>
       {% if user.role in ['ADMIN', 'CUO', 'SENIOR_UNDERWRITER'] %}
-      <a href="/admin">Admin</a>
+      <a href="/admin">Operations</a>
       {% endif %}
       {% if user.role == 'ADMIN' %}
-      <a href="/admin/outbox">Outbox</a>
+      <a href="/admin/outbox">Email Outbox</a>
       {% endif %}
     </nav>
     <div class="topbar-right">
       <div class="bell-wrap">
-        <button id="bell-btn" class="bell-btn" type="button" aria-label="Notifications">
-          Bell <span id="bell-badge" class="bell-badge" style="display:none;">0</span>
+        <button id="bell-btn" class="bell-btn" type="button" aria-label="Notifications" title="View your latest notifications">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+          </svg>
+          <span id="bell-badge" class="bell-badge" style="display:none;">0</span>
         </button>
         <div id="bell-dropdown" class="bell-dropdown">
           <div class="bell-dd-header">
@@ -39,7 +49,10 @@
           </div>
         </div>
       </div>
-      <span class="muted" style="color:#d9e2ec;">{{ user.full_name }} ({{ user.role }})</span>
+      <span class="user-chip">
+        <span>{{ user.full_name }} &middot; {{ user.role|role_label }}</span>
+        <span class="info-tip tip-left" tabindex="0" aria-label="Role permissions" data-tip="{{ user.role|role_help }}">?</span>
+      </span>
       <form method="post" action="/auth/logout" style="margin:0;">
         <button class="btn-secondary btn-sm" type="submit">Log out</button>
       </form>
@@ -48,10 +61,20 @@
   </header>
 
   <div class="sim-banner">
-    <strong>Simulated parts (v1):</strong>
-    Broker sending is logged only (never emailed) &middot;
-    Policy system is a stub written only after human G4 decision + G5 &middot;
-    Outbound email is outbox-only (<code>EMAIL_ENABLED={{ 'true' if email_enabled else 'false' }}</code>).
+    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10"/>
+      <line x1="12" y1="8" x2="12" y2="12"/>
+      <line x1="12" y1="16" x2="12.01" y2="16"/>
+    </svg>
+    <strong>Demo / Simulated Mode:</strong>
+    <span>Broker follow-ups are logged only (never emailed externally)</span>
+    <span class="info-tip" tabindex="0" aria-label="About simulated broker requests" data-tip="When you approve a follow-up request, it is saved in the Communication Log and starts the 10-working-day clock without emailing a real broker.">?</span>
+    &middot;
+    <span>Policy system transfer is simulated</span>
+    <span class="info-tip" tabindex="0" aria-label="About simulated policy system" data-tip="No real policy is bound or priced. Once a human confirms the decision, a preview record is saved locally to represent sending it to the policy system.">?</span>
+    &middot;
+    <span>Notifications are saved to the Email Outbox only</span>
+    <span class="info-tip" tabindex="0" aria-label="About email outbox" data-tip="Real outbound SMTP email sending is disabled in this version ({{ 'enabled' if email_enabled else 'disabled' }}). Admins can inspect every generated message in the Email Outbox.">?</span>
   </div>
 
   <main class="container">
@@ -59,13 +82,17 @@
   </main>
 
   <footer class="footer">
-    Tarnfield Commercial Insurance (fictional workbench data only &mdash; zero real client PII).
+    Tarnfield Commercial Insurance &mdash; Fictional workbench demo data only (no real client or policyholder information).
   </footer>
 
   <div id="waking-overlay" class="waking-overlay" role="status" aria-live="polite">
     <div class="waking-box">
-      <h3>Waking up Tarnfield workbench...</h3>
-      <p class="muted">The free-tier server or Neon database is resuming from idle. This usually takes a few seconds (up to ~60s on a cold start).</p>
+      <svg class="icon-svg" style="width:28px;height:28px;color:var(--primary);margin-bottom:8px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"/>
+        <polyline points="12 6 12 12 16 14"/>
+      </svg>
+      <h3 style="margin:0 0 6px; justify-content:center;">Starting up the workbench&hellip;</h3>
+      <p class="muted" style="margin:0;">The server or database is waking up from idle. This usually takes a few seconds (up to about 1 minute on a cold start).</p>
     </div>
   </div>
 

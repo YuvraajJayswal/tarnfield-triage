@@ -1,6 +1,14 @@
 (function () {
   "use strict";
 
+  const NOTIF_KIND_LABELS = {
+    BATCH_DIGEST: "Daily Assignment Digest",
+    FILE_ASSIGNED: "Submission Assigned",
+    FILE_ESCALATED: "Escalated / Returned",
+    BROKER_REMINDER: "Broker Follow-Up Reminder",
+    CLOSED_INCOMPLETE: "Closed — Missing Info",
+  };
+
   function getCookie(name) {
     const match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
     return match ? decodeURIComponent(match[1]) : "";
@@ -72,20 +80,23 @@
       const data = await resp.json();
       const items = data.items || [];
       if (!items.length) {
-        bellList.innerHTML = '<div class="bell-dd-item"><span class="muted">No notifications yet.</span></div>';
+        bellList.innerHTML = '<div class="bell-dd-item"><span class="muted">You are all caught up — no notifications yet.</span></div>';
         return;
       }
       bellList.innerHTML = items
-        .map(
-          (n) =>
+        .map((n) => {
+          const kindLabel = NOTIF_KIND_LABELS[n.kind] || "Notification";
+          const when = (n.created_at || "").slice(0, 16).replace("T", " ");
+          return (
             `<a class="bell-dd-item ${n.read_at ? "" : "unread"}" href="${escapeHtml(n.link || "/notifications")}">` +
             `<strong>${escapeHtml(n.title)}</strong>` +
-            `<small>${escapeHtml(n.kind)} &middot; ${escapeHtml((n.created_at || "").slice(0, 19).replace("T", " "))} UTC</small>` +
+            `<small>${escapeHtml(kindLabel)} &middot; ${escapeHtml(when)} UTC</small>` +
             `</a>`
-        )
+          );
+        })
         .join("");
     } catch (_err) {
-      bellList.innerHTML = '<div class="bell-dd-item"><span class="muted">Unable to load notifications.</span></div>';
+      bellList.innerHTML = '<div class="bell-dd-item"><span class="muted">Unable to load notifications right now.</span></div>';
     }
   }
 

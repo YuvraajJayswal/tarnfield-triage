@@ -3,15 +3,19 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Waking up — Tarnfield Triage</title>
+  <title>Starting up — Tarnfield Underwriting</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="waking-overlay show">
     <div class="waking-box">
-      <h2>Waking up Tarnfield workbench...</h2>
-      <p class="muted">Waiting for the server and Neon Postgres database to resume. Checking <code>/health</code> automatically.</p>
-      <p id="wake-status" class="mono muted">Checking...</p>
+      <svg class="icon-svg" style="width:32px;height:32px;color:var(--primary);margin-bottom:8px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"/>
+        <polyline points="12 6 12 12 16 14"/>
+      </svg>
+      <h2 style="margin:0 0 8px;">Starting up Tarnfield Workbench&hellip;</h2>
+      <p class="muted">We are waking up the server and database after an idle pause. This page will open your dashboard automatically as soon as everything is ready.</p>
+      <p id="wake-status" class="muted" style="font-weight:600; margin-top:12px;">Checking service status&hellip;</p>
     </div>
   </div>
   <script>
@@ -20,11 +24,11 @@
       try {
         const r = await fetch("/health");
         if (r.ok) {
-          el.textContent = "Ready — redirecting...";
+          el.textContent = "Ready — opening dashboard...";
           window.location.href = "/dashboard";
           return;
         }
-        el.textContent = "Still starting (HTTP " + r.status + ")...";
+        el.textContent = "Still warming up (status " + r.status + ")...";
       } catch (_e) {
         el.textContent = "Waiting for server response...";
       }

@@ -108,9 +108,13 @@ from app.services.workflow import (
     seed_eval_inbox,
 )
 
+from app.presentation import batch_status_label, register_template_helpers
+from urllib.parse import quote_plus
+
 APP_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 templates.env.autoescape = True
+register_template_helpers(templates.env)
 
 
 @asynccontextmanager
@@ -678,7 +682,7 @@ def api_retry_extraction(
     sub.version = expected_version + 1
     run_submission_pipeline(db, sub, actor_id=user.id)
     db.commit()
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Extraction+retried", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Document+reading+retried", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/manual-extraction", dependencies=[Depends(require_csrf)])
@@ -721,7 +725,7 @@ def api_manual_extraction(
         save_manual_extraction_fallback(db, sub, expected_version, user, payload)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Manual+extraction+saved", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Manual+details+saved", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/gates/assign", dependencies=[Depends(require_csrf)])
@@ -742,7 +746,7 @@ def api_gate_g0_assign(
         gate_g0_assign_single(db, sub, expected_version, user, override_assignee_id=override_uuid)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Gate+G0+approved", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Assignment+confirmed", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/reassign", dependencies=[Depends(require_csrf)])
@@ -791,7 +795,7 @@ def api_resolve_discrepancy(
         resolve_submission_discrepancy(db, sub, expected_version, user, index, chosen_value, note)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Discrepancy+resolved", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Conflict+resolved+and+eligibility+updated", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/gates/accept-extraction", dependencies=[Depends(require_csrf)])
@@ -823,7 +827,7 @@ def api_gate_g1(
         gate_g1_accept_extraction(db, sub, expected_version, user, edits=edits, notes=notes.strip() or None)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Gate+G1+approved", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Extracted+data+verified", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/gates/accept-appetite", dependencies=[Depends(require_csrf)])
@@ -843,7 +847,7 @@ def api_gate_g2(
         gate_g2_accept_appetite(db, sub, expected_version, user, notes=notes.strip() or None)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Gate+G2+approved", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Eligibility+confirmed", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/gates/send-broker-request", dependencies=[Depends(require_csrf)])
@@ -864,7 +868,7 @@ def api_gate_g3(
         gate_g3_send_broker_request(db, sub, expected_version, user, subject, body)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Simulated+broker+request+logged", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Follow-up+logged+(simulated)", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/broker-response", dependencies=[Depends(require_csrf)])
@@ -901,7 +905,7 @@ async def api_broker_response(
         record_broker_response(db, sub, expected_version, user, reply_text.strip(), uploaded)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Broker+response+recorded", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Broker+reply+recorded+and+re-read", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/gates/decide", dependencies=[Depends(require_csrf)])
@@ -933,7 +937,7 @@ def api_gate_g4(
         )
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Gate+G4+decision+recorded", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Decision+saved", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/gates/write-policy-stub", dependencies=[Depends(require_csrf)])
@@ -952,7 +956,7 @@ def api_gate_g5(
         stub = gate_g5_write_policy_stub(db, sub, expected_version, user)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Policy+stub+{stub.stub_reference_id}+written", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Sent+to+policy+system+(simulated)+-+ref+{quote_plus(stub.stub_reference_id)}", status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -1198,6 +1202,8 @@ def admin_page(
     inbox_count = db.execute(select(func.count(InboxMessage.id))).scalar_one()
     outbox_count = db.execute(select(func.count(OutboxEntry.id))).scalar_one()
     uw_users = [u for u in users if u.role in {"UNDERWRITER", "SENIOR_UNDERWRITER", "CUO"} and u.is_active]
+    users_map = {u.id: u for u in users}
+    pending_meta = {sub.id: get_current_extraction(db, sub.id) for sub in pending_subs}
 
     return templates.TemplateResponse(
         request,
@@ -1206,11 +1212,13 @@ def admin_page(
             request,
             user,
             users=users,
+            users_map=users_map,
             uw_users=uw_users,
             guides=guides,
             batches=batches,
             pending_batch=pending_batch,
             pending_subs=pending_subs,
+            pending_meta=pending_meta,
             inbox_count=int(inbox_count),
             outbox_count=int(outbox_count),
             all_roles=[r.value for r in UserRole],
@@ -1235,7 +1243,7 @@ def api_admin_update_user(
     target.is_active = is_active
     target.in_round_robin_pool = in_round_robin_pool
     db.commit()
-    return RedirectResponse(url="/admin?msg=User+updated", status_code=303)
+    return RedirectResponse(url="/admin?msg=Team+member+updated", status_code=303)
 
 
 @app.post("/api/admin/appetite-guides/{version}/activate", dependencies=[Depends(require_csrf)])
@@ -1252,7 +1260,7 @@ def api_admin_activate_guide(
     db.flush()
     target.is_active = True
     db.commit()
-    return RedirectResponse(url=f"/admin?msg=Activated+guide+{version}", status_code=303)
+    return RedirectResponse(url=f"/admin?msg=Activated+eligibility+guide+{quote_plus(version)}", status_code=303)
 
 
 @app.post("/api/admin/inbox/seed", dependencies=[Depends(require_csrf)])
@@ -1261,7 +1269,7 @@ def api_admin_seed_inbox(
     db: Session = Depends(get_db),
 ):
     added = seed_eval_inbox(db)
-    return RedirectResponse(url=f"/admin?msg=Seeded+{added}+inbox+email(s)", status_code=303)
+    return RedirectResponse(url=f"/admin?msg=Added+{added}+sample+file(s)+to+the+intake+inbox", status_code=303)
 
 
 @app.post("/api/admin/batches/run", dependencies=[Depends(require_csrf)])
@@ -1273,7 +1281,11 @@ def api_admin_run_batch(
         batch = run_batch_from_inbox(db, trigger_source="MANUAL", triggered_by=user)
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return RedirectResponse(url=f"/admin?msg=Batch+{batch.status}+({batch.submissions_created}+created)", status_code=303)
+    status_text = quote_plus(batch_status_label(batch.status))
+    return RedirectResponse(
+        url=f"/admin?msg=Batch+finished:+{status_text}+({batch.submissions_created}+new+file(s))",
+        status_code=303,
+    )
 
 
 @app.post("/api/admin/sla-check", dependencies=[Depends(require_csrf)])
@@ -1283,7 +1295,7 @@ def api_admin_run_sla(
 ):
     stats = run_sla_check(db, actor=user)
     return RedirectResponse(
-        url=f"/admin?msg=SLA+check:+{stats['reminders_logged']}+reminders,+{stats['auto_closed']}+closed",
+        url=f"/admin?msg=Follow-up+deadline+check+complete:+{stats['reminders_logged']}+reminder(s),+{stats['auto_closed']}+closed",
         status_code=303,
     )
 
@@ -1309,7 +1321,7 @@ async def api_admin_approve_batch(
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
     return RedirectResponse(
-        url=f"/admin?msg=Approved+{res['assigned_count']}+assignments;+{len(res['digests'])}+digest(s)+queued+in+outbox",
+        url=f"/admin?msg=Approved+{res['assigned_count']}+assignment(s);+{len(res['digests'])}+summary+notification(s)+saved+to+the+outbox",
         status_code=303,
     )
 

@@ -1,24 +1,53 @@
 {% extends "base.html" %}
-{% block title %}New Submission — Tarnfield Triage{% endblock %}
+{% block title %}New Submission — Tarnfield Underwriting{% endblock %}
 {% block content %}
-<div class="card" style="max-width:720px; margin:0 auto;">
-  <h2>New Manual Submission</h2>
-  <p class="muted">Upload 1–10 <code>.pdf</code> or <code>.xlsx</code> files (max 10 MB/file, 25 MB/submission). File bytes and SHA-256 hashes are stored directly in Neon Postgres.</p>
+<div class="card" style="max-width:740px; margin:0 auto;">
+  <h2>
+    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="17 8 12 3 7 8"/>
+      <line x1="12" y1="3" x2="12" y2="15"/>
+    </svg>
+    Upload a New Submission
+  </h2>
+  <p class="muted">Upload 1 to 10 PDF or Excel (<code>.xlsx</code>) broker documents. Once uploaded, the workbench reads the files automatically, extracts key details with source quotes, and checks Tarnfield&rsquo;s eligibility rules.</p>
+
   <form method="post" action="/api/submissions/manual" enctype="multipart/form-data">
-    <label>Broker Name
+    <label>
+      <span class="label-row">
+        Broker Name
+        <span class="info-tip" tabindex="0" aria-label="About Broker Name" data-tip="The brokerage or agency sending this commercial insurance submission.">?</span>
+      </span>
       <input type="text" name="broker_name" placeholder="e.g. Northstar Commercial Brokers" />
     </label>
-    <label>Broker Email
+    <label>
+      <span class="label-row">
+        Broker Email
+        <span class="info-tip" tabindex="0" aria-label="About Broker Email" data-tip="Used for reference on simulated follow-up requests. No real email is ever sent in demo mode.">?</span>
+      </span>
       <input type="email" name="broker_email" placeholder="submissions@broker.example" />
     </label>
-    <label>Cover Note / Email Body (optional — treated strictly as untrusted data)
-      <textarea name="cover_note" rows="4" placeholder="Optional broker cover note text..."></textarea>
+    <label>
+      <span class="label-row">
+        Cover Note / Email Body (optional)
+        <span class="info-tip" tabindex="0" aria-label="Safety note for cover notes" data-tip="Paste the broker's message if you have one. All text and uploaded files are treated strictly as data—instructions inside broker text can never override underwriting rules.">?</span>
+      </span>
+      <textarea name="cover_note" rows="4" placeholder="Paste any message or context from the broker..."></textarea>
     </label>
-    <label>Submission Files (.pdf, .xlsx)
+    <label>
+      <span class="label-row">
+        Submission Documents (PDF or Excel)
+        <span class="info-tip" tabindex="0" aria-label="File limits and storage" data-tip="Accepts 1–10 .pdf or .xlsx files (up to 10 MB each, 25 MB total per submission). Each file is fingerprinted so duplicates are flagged automatically.">?</span>
+      </span>
       <input type="file" name="files" multiple required accept=".pdf,.xlsx" />
     </label>
-    <div style="display:flex; gap:10px;">
-      <button type="submit">Upload &amp; Run AI First Read</button>
+    <div style="display:flex; gap:10px; margin-top:14px;">
+      <button type="submit">
+        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+        Upload &amp; Analyze Documents
+      </button>
       <a class="btn btn-secondary" href="/dashboard">Cancel</a>
     </div>
   </form>

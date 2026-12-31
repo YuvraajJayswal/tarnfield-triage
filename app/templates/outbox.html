@@ -1,25 +1,33 @@
 {% extends "base.html" %}
-{% block title %}Outbox (Admin) — Tarnfield Triage{% endblock %}
+{% block title %}Email Outbox — Tarnfield Underwriting{% endblock %}
 {% block content %}
 <div class="card">
-  <h2>Outbound Email Outbox (Simulated — No SMTP Sent)</h2>
-  <p class="muted">Admin view of all outbox entries paired with in-app notifications. <code>EMAIL_ENABLED=false</code> in v1.</p>
+  <h2>
+    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
+      <polyline points="22,6 12,13 2,6"/>
+    </svg>
+    Email Outbox
+    <span class="badge badge-warn">Simulated &mdash; Nothing Sent Externally</span>
+    <span class="info-tip tip-left" tabindex="0" aria-label="About simulated email outbox" data-tip="In demo mode, emails are captured right here instead of being sent over the internet, so you can verify every notification safely.">?</span>
+  </h2>
+  <p class="muted">Shows every generated message paired with an in-app notification for your team.</p>
   <table>
-    <thead><tr><th>Created (UTC)</th><th>Status</th><th>Kind</th><th>Recipient</th><th>Subject &amp; Body</th></tr></thead>
+    <thead><tr><th>Created</th><th>Delivery</th><th>Type</th><th>Recipient</th><th>Subject &amp; Message</th></tr></thead>
     <tbody>
       {% for e in entries %}
       <tr>
-        <td class="mono">{{ e.created_at.strftime('%Y-%m-%d %H:%M:%S') if e.created_at else '' }}</td>
-        <td><span class="badge badge-warn">{{ e.status }}</span></td>
-        <td><span class="badge">{{ e.kind }}</span></td>
+        <td style="white-space:nowrap;">{{ e.created_at|fmt_datetime }}</td>
+        <td><span class="badge badge-warn">{{ e.status|outbox_status_label }}</span></td>
+        <td><span class="badge">{{ e.kind|notif_kind_label }}</span></td>
         <td class="mono">{{ e.recipient_email }}</td>
         <td>
           <strong>{{ e.subject }}</strong>
-          <pre class="mono" style="white-space:pre-wrap; margin:4px 0 0; color:#334e68;">{{ e.body }}</pre>
+          <div class="muted" style="white-space:pre-wrap; margin-top:4px; color:#334e68;">{{ e.body|humanize_text }}</div>
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="5" class="muted">Outbox is empty.</td></tr>
+      <tr><td colspan="5" class="muted">The email outbox is empty.</td></tr>
       {% endfor %}
     </tbody>
   </table>
