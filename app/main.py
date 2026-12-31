@@ -245,6 +245,13 @@ async def auth_login(
                 _base_ctx(request, None, error="Email or password is incorrect.", email_value=clean_email),
                 status_code=401,
             )
+        if exc.status_code in (502, 503, 504):
+            return templates.TemplateResponse(
+                request,
+                "login.html",
+                _base_ctx(request, None, error=str(exc.detail), email_value=clean_email),
+                status_code=exc.status_code,
+            )
         raise
 
     claims = verify_neon_auth_jwt(token)

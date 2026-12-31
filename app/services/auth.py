@@ -52,6 +52,7 @@ def _get_jwks_client() -> PyJWKClient:
             settings.neon_auth_jwks_url,
             cache_jwk_set=True,
             lifespan=_JWKS_CACHE_TTL_SECONDS,
+            timeout=45,
             ssl_context=ssl_context,
         )
         _jwks_client_url = settings.neon_auth_jwks_url
@@ -84,22 +85,39 @@ async def neon_auth_sign_in(email: str, password: str) -> tuple[str, dict[str, A
     if not settings.neon_auth_base_url:
         raise HTTPException(status_code=503, detail="Neon Auth is not configured.")
     origin = settings.app_base_url
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(
-            f"{settings.neon_auth_base_url}/sign-in/email",
-            json={"email": email, "password": password},
-            headers={"Origin": origin, "Content-Type": "application/json"},
-        )
+    async with httpx.AsyncClient(timeout=45.0) as client:
+        try:
+            resp = await client.post(
+                f"{settings.neon_auth_base_url}/sign-in/email",
+                json={"email": email, "password": password},
+                headers={"Origin": origin, "Content-Type": "application/json"},
+            )
+        except httpx.TimeoutException as exc:
+            raise HTTPException(
+                status_code=504,
+                detail="Sign-in timed out while reaching the authentication service. Please try again.",
+            ) from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Could not reach the authentication service. Please check your connection and try again.",
+            ) from exc
         if resp.status_code != 200:
             raise HTTPException(status_code=401, detail="Invalid email or password.")
         data = resp.json()
         token = resp.headers.get("set-auth-jwt")
         if not token:
-            token_resp = await client.get(
-                f"{settings.neon_auth_base_url}/token",
-                headers={"Origin": origin},
-                cookies=resp.cookies,
-            )
+            try:
+                token_resp = await client.get(
+                    f"{settings.neon_auth_base_url}/token",
+                    headers={"Origin": origin},
+                    cookies=resp.cookies,
+                )
+            except httpx.TimeoutException as exc:
+                raise HTTPException(
+                    status_code=504,
+                    detail="Sign-in timed out while completing your session. Please try again.",
+                ) from exc
             if token_resp.status_code == 200:
                 token = token_resp.json().get("token")
         if not token:
