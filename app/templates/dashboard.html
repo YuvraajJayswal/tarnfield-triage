@@ -53,7 +53,6 @@
         <thead>
           <tr>
             <th>Underwriter</th>
-            <th>Authority</th>
             <th>Open files</th>
           </tr>
         </thead>
@@ -62,11 +61,7 @@
           {% set pct = ((cnt / open_file_cap) * 100)|round(0)|int if open_file_cap else 0 %}
           {% if pct > 100 %}{% set pct = 100 %}{% endif %}
           <tr>
-            <td>
-              <strong>{{ name }}</strong>
-              <div class="muted text-xs">{{ role|role_label }}</div>
-            </td>
-            <td class="nowrap">{{ role|authority_limit_label }}</td>
+            <td><strong>{{ name }}</strong></td>
             <td>
               <div class="meter-wrap">
                 <div class="meter" role="progressbar" aria-valuenow="{{ cnt }}" aria-valuemin="0" aria-valuemax="{{ open_file_cap }}">
@@ -77,7 +72,7 @@
             </td>
           </tr>
           {% else %}
-          <tr><td colspan="3"><div class="empty-state"><p>No underwriters are configured yet.</p></div></td></tr>
+          <tr><td colspan="2"><div class="empty-state"><p>No underwriters are configured yet.</p></div></td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -191,7 +186,6 @@
           <td class="nowrap">
             {% if r.assignee %}
             {{ r.assignee.full_name }}
-            <div class="muted text-xs">{{ r.assignee.role|role_label }}</div>
             {% else %}
             <span class="muted">Unassigned</span>
             {% endif %}

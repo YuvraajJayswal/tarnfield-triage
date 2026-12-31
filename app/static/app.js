@@ -114,6 +114,46 @@
   window.tarnfieldStartLoader = startLoader;
   window.tarnfieldStopLoader = stopLoader;
 
+  let navSkelTimer = null;
+  function showNavigationLoader() {
+    startLoader("Loading page…");
+    clearTimeout(navSkelTimer);
+    navSkelTimer = setTimeout(() => {
+      const skel = document.getElementById("page-skeleton");
+      if (skel) {
+        document.body.classList.add("nav-loading");
+        skel.classList.add("show");
+      }
+    }, 120);
+  }
+  function resetNavigationLoader() {
+    clearTimeout(navSkelTimer);
+    document.body.classList.remove("nav-loading");
+    const skel = document.getElementById("page-skeleton");
+    if (skel) skel.classList.remove("show");
+    stopLoader();
+  }
+  window.tarnfieldNavLoader = showNavigationLoader;
+
+  // Trigger loader when clicking internal navigation links (sidebar, tabs, KPIs, pagination)
+  document.addEventListener("click", (ev) => {
+    const link = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+    if (!link) return;
+    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+    if (link.hasAttribute("download") || link.getAttribute("target") === "_blank") return;
+    const rawHref = link.getAttribute("href") || "";
+    if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:") || rawHref.startsWith("mailto:")) return;
+    if (rawHref.startsWith("/api/")) return; // file downloads / exports stay on current page
+    try {
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search && url.hash) return;
+      showNavigationLoader();
+    } catch (_e) {
+      // ignore invalid url
+    }
+  });
+
   // CSRF hidden input injection for POST forms + loader start
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
@@ -131,9 +171,11 @@
       if (!form.hasAttribute("data-no-loader")) {
         startLoader(form.getAttribute("data-loader-text") || undefined);
       }
+    } else if (form && form.tagName === "FORM" && !form.hasAttribute("data-no-loader")) {
+      showNavigationLoader();
     }
   });
-  window.addEventListener("pageshow", () => stopLoader());
+  window.addEventListener("pageshow", () => resetNavigationLoader());
 
   // Helper for inline fetch calls (CSRF header + loader)
   window.tarnfieldFetch = async function (url, options) {
@@ -320,7 +362,10 @@
       row.addEventListener("click", (ev) => {
         if (ev.target.closest("a, button, input, select, textarea, form")) return;
         const href = row.getAttribute("data-href");
-        if (href) window.location.href = href;
+        if (href) {
+          showNavigationLoader();
+          window.location.href = href;
+        }
       });
     });
 

@@ -11,9 +11,8 @@
       <span class="pill {{ sub.status|status_badge_class }}">{{ sub.status|status_label }}</span>
       &middot;
       <span>{{ sub.source|source_label }}</span>
-      &middot;
-      <span>Authority: <strong>{{ sub.required_authority_level|authority_limit_label if sub.required_authority_level else 'Standard' }}</strong></span>
       {% if sub.pool_saturated_at_proposal %}
+      &middot;
       <span class="pill pill-amber">All underwriters at cap ({{ open_file_cap }} of {{ open_file_cap }})</span>
       {% endif %}
     </p>
@@ -117,7 +116,7 @@
     <div class="card-header">
       <div>
         <h2 class="card-title">Underwriter assignment</h2>
-        <p class="card-subtitle">Assigned by authority level and open-file rotation.</p>
+        <p class="card-subtitle">Assigned by open-file rotation.</p>
       </div>
     </div>
     {% set proposed = users_map.get(sub.proposed_assignee_id) %}
@@ -126,12 +125,10 @@
       <div>
         <div class="kv-label">Suggested owner</div>
         <div class="kv-val">{{ proposed.full_name if proposed else 'Manual selection required' }}</div>
-        {% if proposed %}<div class="muted text-xs">{{ proposed.role|role_label }}</div>{% endif %}
       </div>
       <div>
         <div class="kv-label">Current owner</div>
         <div class="kv-val">{{ assigned.full_name if assigned else 'Unassigned' }}</div>
-        {% if assigned %}<div class="muted text-xs">{{ assigned.role|role_label }}</div>{% endif %}
       </div>
     </div>
     {% if sub.escalation_level > 0 %}
@@ -145,10 +142,9 @@
         <select name="override_assignee_id">
           <option value="">Keep suggested ({{ proposed.full_name if proposed else 'select below' }})</option>
           {% for uw in uw_users %}
-          <option value="{{ uw.id }}">{{ uw.full_name }} — {{ uw.role|role_label }}</option>
+          <option value="{{ uw.id }}">{{ uw.full_name }}</option>
           {% endfor %}
         </select>
-        <span class="field-hint">Overrides still require sufficient authority for this submission&rsquo;s insured value.</span>
       </label>
       <button type="submit">Confirm assignment</button>
     </form>
@@ -159,7 +155,7 @@
         <select name="target_user_id">
           <option value="NEXT_AVAILABLE">Next available in rotation</option>
           {% for uw in uw_users %}
-          <option value="{{ uw.id }}">{{ uw.full_name }} — {{ uw.role|role_label }}</option>
+          <option value="{{ uw.id }}">{{ uw.full_name }}</option>
           {% endfor %}
         </select>
       </label>

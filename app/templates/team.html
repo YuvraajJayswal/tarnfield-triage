@@ -5,7 +5,7 @@
 <div class="page-header">
   <div>
     <h1>Team</h1>
-    <p>Who can receive submissions, what they can decide, and who is in the rotation.</p>
+    <p>Manage team members, roles, and rotation pool membership.</p>
   </div>
   <div class="page-header-actions">
     <button type="button" onclick="window.openDrawer('add-person-drawer')">
@@ -15,20 +15,9 @@
   </div>
 </div>
 
-<div class="card" style="padding:16px 20px;">
-  <div style="font-size:13px; font-weight:600; margin-bottom:8px;">Roles legend</div>
-  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:6px 18px; font-size:13px; color:var(--text-secondary);">
-    {% for r in all_roles %}
-    <div><strong style="color:var(--text);">{{ r|role_label }}:</strong> {{ r|role_desc }}</div>
-    {% endfor %}
-  </div>
-</div>
-
 <div class="summary-strip">
-  <span>Rotation pool: <strong>{{ pluralize(pool_count, 'person', 'people') }}</strong></span>
-  <span>Up to $10M: <strong>{{ tier_counts.UNDERWRITER }}</strong></span>
-  <span>Up to $50M: <strong>{{ tier_counts.SENIOR_UNDERWRITER }}</strong></span>
-  <span>Above $50M: <strong>{{ tier_counts.CUO }}</strong></span>
+  <span>Team members: <strong>{{ team_rows|length }}</strong></span>
+  <span>In rotation: <strong>{{ pluralize(pool_count, 'person', 'people') }}</strong></span>
 </div>
 
 <div class="card card-flush">
@@ -39,11 +28,8 @@
           <th>Name</th>
           <th>Email</th>
           <th>Role</th>
-          <th>Authority</th>
           <th>In rotation</th>
-          <th>Status</th>
           <th>Open files</th>
-          <th>Last assigned</th>
           <th></th>
         </tr>
       </thead>
@@ -51,10 +37,12 @@
         {% for row in team_rows %}
         {% set u = row.user %}
         <tr>
-          <td><strong>{{ u.full_name }}</strong></td>
+          <td>
+            <strong>{{ u.full_name }}</strong>
+            {% if not u.is_active %}<span class="pill pill-gray" style="margin-left:6px;">Inactive</span>{% endif %}
+          </td>
           <td class="muted">{{ u.email }}</td>
           <td class="nowrap">{{ u.role|role_label }}</td>
-          <td class="nowrap">{{ u.role|authority_limit_label }}</td>
           <td>
             {% if u.in_round_robin_pool %}
             <span class="pill pill-blue">Yes</span>
@@ -62,25 +50,11 @@
             <span class="muted">No</span>
             {% endif %}
           </td>
-          <td>
-            {% if u.is_active %}
-            <span class="pill pill-green">Active</span>
-            {% else %}
-            <span class="pill pill-gray">Inactive</span>
-            {% endif %}
-          </td>
           <td class="nowrap">
             {% if u.role in ['UNDERWRITER', 'SENIOR_UNDERWRITER', 'CUO'] %}
             <span class="{% if row.open_count >= open_file_cap %}pill pill-amber{% endif %}">{{ row.open_count }} of {{ open_file_cap }}</span>
             {% else %}
             <span class="muted">—</span>
-            {% endif %}
-          </td>
-          <td class="nowrap muted">
-            {% if u.last_assigned_at %}
-            <span data-utc-time="{{ u.last_assigned_at|utc_iso }}">{{ u.last_assigned_at|fmt_datetime }}</span>
-            {% else %}
-            Never
             {% endif %}
           </td>
           <td style="text-align:right;">
@@ -95,7 +69,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="9"><div class="empty-state"><p>No team members found.</p></div></td></tr>
+        <tr><td colspan="6"><div class="empty-state"><p>No team members found.</p></div></td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -131,7 +105,6 @@
         <input id="edit-active" type="checkbox" name="is_active" value="true" />
         <span>Active account</span>
       </label>
-      <p class="field-hint">The last active Operations Admin and last active Chief Underwriting Officer cannot be deactivated or downgraded.</p>
     </div>
     <div class="drawer-footer">
       <button type="button" class="btn-secondary" data-close-drawer>Cancel</button>

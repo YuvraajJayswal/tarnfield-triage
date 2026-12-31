@@ -38,7 +38,6 @@
         <thead>
           <tr>
             <th>Submission</th>
-            <th>Authority needed</th>
             <th>Suggested underwriter</th>
             <th>Assign to</th>
           </tr>
@@ -52,22 +51,20 @@
               <a href="/submissions/{{ sub.id }}"><strong>{{ ext_meta.insured_name if ext_meta and ext_meta.insured_name else sub.reference_code }}</strong></a>
               <div class="mono muted text-xs">{{ sub.reference_code }}</div>
             </td>
-            <td>{{ sub.required_authority_level|authority_limit_label if sub.required_authority_level else 'Standard' }}</td>
             <td>
               {% if sub.pool_saturated_at_proposal %}
               <span class="pill pill-amber">All at cap</span>
               {% elif prop_user %}
               <strong>{{ prop_user.full_name }}</strong>
-              <div class="muted text-xs">{{ prop_user.role|role_label }}</div>
               {% else %}
               <span class="muted">Select below</span>
               {% endif %}
             </td>
             <td>
-              <select name="override_{{ sub.id }}" style="margin:0; min-width:210px;">
+              <select name="override_{{ sub.id }}" style="margin:0; min-width:190px;">
                 <option value="">Keep suggested</option>
                 {% for uw in uw_users %}
-                <option value="{{ uw.id }}" {% if sub.proposed_assignee_id == uw.id %}selected{% endif %}>{{ uw.full_name }} — {{ uw.role|role_label }}</option>
+                <option value="{{ uw.id }}" {% if sub.proposed_assignee_id == uw.id %}selected{% endif %}>{{ uw.full_name }}</option>
                 {% endfor %}
               </select>
             </td>

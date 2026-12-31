@@ -96,10 +96,7 @@
             <span class="muted">No</span>
             {% endif %}
           </td>
-          <td title="{{ r.decided_by_email }}">
-            <strong>{{ decider.full_name if decider else r.decided_by_email }}</strong>
-            <div class="muted text-xs">{{ r.decided_by_role|role_label }}</div>
-          </td>
+          <td title="{{ r.decided_by_email }}"><strong>{{ decider.full_name if decider else r.decided_by_email }}</strong></td>
           <td class="nowrap muted"><span data-utc-time="{{ r.decided_at|utc_iso }}">{{ r.decided_at|fmt_datetime }}</span></td>
           <td style="text-align:right;">
             <button type="button" class="btn-secondary btn-sm" onclick="window.openDrawer('ev-{{ r.id }}')">View evidence</button>
@@ -145,7 +142,6 @@
       <div>
         <div class="kv-label">Decided by</div>
         <div class="kv-val">{{ decider.full_name if decider else r.decided_by_email }}</div>
-        <div class="muted text-xs">{{ r.decided_by_role|role_label }}</div>
       </div>
     </div>
 

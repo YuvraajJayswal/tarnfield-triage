@@ -108,6 +108,11 @@
           <div class="sidebar-user-name">{{ user.full_name }}</div>
           <div class="sidebar-user-role">{{ user.role|role_label }}</div>
         </div>
+        <form method="post" action="/auth/logout" style="margin:0;" data-loader-text="Signing out…">
+          <button type="submit" class="sidebar-logout-btn" aria-label="Log out" title="Log out">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </form>
       </div>
     </aside>
 
@@ -122,8 +127,8 @@
 
         <div class="topbar-right">
           {% if user.role != 'COMPLIANCE' %}
-          <form class="topbar-search" method="get" action="/dashboard" data-no-loader>
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <form class="topbar-search" method="get" action="/dashboard">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input type="search" name="q" placeholder="Search submissions…" value="{{ search_q|default('') }}" aria-label="Search submissions" />
           </form>
           {% endif %}
@@ -146,25 +151,20 @@
               </div>
             </div>
           </div>
-
-          <div class="dropdown-wrap">
-            <button id="user-menu-btn" class="user-trigger" type="button" aria-label="Account menu">
-              <span class="avatar avatar-sm">{{ user.full_name|initials }}</span>
-              <span class="user-trigger-name">{{ user.full_name }}</span>
-              <svg class="icon-sm muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
-            </button>
-            <div id="user-menu-panel" class="dropdown-panel narrow">
-              <div class="dd-item">
-                <strong>{{ user.full_name }}</strong>
-                <small>{{ user.role|role_label }}</small>
-              </div>
-              <form method="post" action="/auth/logout" style="margin:0; padding:8px 10px;">
-                <button type="submit" class="btn-secondary btn-sm" style="width:100%;">Log out</button>
-              </form>
-            </div>
-          </div>
         </div>
       </header>
+
+      <div id="page-skeleton" class="page-skeleton" aria-hidden="true">
+        <div class="skel skel-title"></div>
+        <div class="skel skel-sub"></div>
+        <div class="skel-grid">
+          <div class="skel skel-kpi"></div>
+          <div class="skel skel-kpi"></div>
+          <div class="skel skel-kpi"></div>
+          <div class="skel skel-kpi"></div>
+        </div>
+        <div class="skel skel-card"></div>
+      </div>
 
       <main class="content">
         {% block content %}{% endblock %}
