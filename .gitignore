@@ -1,0 +1,7 @@
+.neon
+node_modules/
+.env.local
+.venv/
+__pycache__/
+.env
+google-cloud-sdk/
