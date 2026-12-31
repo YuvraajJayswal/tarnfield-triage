@@ -153,12 +153,22 @@ def _try_get_user(request: Request, db: Session) -> AppUser | None:
         return None
 
 
+def _asset_version() -> int:
+    try:
+        css_t = int((APP_DIR / "static" / "styles.css").stat().st_mtime)
+        js_t = int((APP_DIR / "static" / "app.js").stat().st_mtime)
+        return max(css_t, js_t)
+    except OSError:
+        return 1
+
+
 def _base_ctx(request: Request, user: AppUser | None, **extra: Any) -> dict[str, Any]:
     ctx: dict[str, Any] = {
         "request": request,
         "user": user,
         "email_enabled": get_settings().email_enabled,
         "open_file_cap": OPEN_FILE_CAP,
+        "asset_ver": _asset_version(),
         "msg": request.query_params.get("msg"),
         "err": request.query_params.get("err"),
     }

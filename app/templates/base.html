@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v={{ asset_ver|default('1') }}" />
 </head>
 <body>
   <div id="top-loader" class="top-loader" aria-hidden="true">
@@ -180,7 +180,7 @@
   {% if msg %}<div id="initial-toast" data-message="{{ msg }}" data-kind="ok" style="display:none;"></div>{% endif %}
   {% if err %}<div id="initial-toast" data-message="{{ err }}" data-kind="err" style="display:none;"></div>{% endif %}
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v={{ asset_ver|default('1') }}"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>
