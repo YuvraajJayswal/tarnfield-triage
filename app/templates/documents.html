@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Documents — Tarnfield Underwriting{% endblock %}
+{% block page_heading %}Documents{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Documents</h1>
+    <p>Appetite guides and underwriting reference documents. Changing the active version affects new decisions only.</p>
+  </div>
+</div>
+
+<div class="card card-flush">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Title</th>
+          <th>Type</th>
+          <th>Version</th>
+          <th>Status</th>
+          <th>Updated by</th>
+          <th>Updated</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in docs %}
+        <tr class="clickable-row" data-href="/documents?doc={{ d.id }}">
+          <td><a href="/documents?doc={{ d.id }}"><strong>{{ d.title }}</strong></a></td>
+          <td>{{ d.doc_type }}</td>
+          <td class="mono">{{ d.version }}</td>
+          <td>
+            {% if d.status == 'Active' %}
+            <span class="pill pill-green">Active</span>
+            {% else %}
+            <span class="pill pill-gray">Archived</span>
+            {% endif %}
+          </td>
+          <td>{{ d.updated_by }}</td>
+          <td class="nowrap muted">
+            {% if d.updated_at %}
+            <span data-utc-time="{{ d.updated_at|utc_iso }}">{{ d.updated_at|fmt_datetime }}</span>
+            {% else %}
+            —
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6"><div class="empty-state"><p>No documents available.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if selected_doc %}
+<div class="card">
+  <div class="card-header" style="border-bottom:1px solid var(--border); padding-bottom:12px;">
+    <div>
+      <h2 class="card-title">{{ selected_doc.title }}</h2>
+      <p class="card-subtitle">{{ selected_doc.doc_type }} &middot; Version {{ selected_doc.version }} &middot;
+        <span class="pill {% if selected_doc.status == 'Active' %}pill-green{% else %}pill-gray{% endif %}">{{ selected_doc.status }}</span>
+      </p>
+    </div>
+    <a class="btn btn-secondary btn-sm" href="/documents">Close viewer</a>
+  </div>
+  {% if selected_doc.is_guide %}
+  <p class="note-line">Changing the active version affects new decisions only. Past decisions keep the guide version they were made under.</p>
+  {% endif %}
+  <div class="md-body">
+    {{ selected_html|safe }}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

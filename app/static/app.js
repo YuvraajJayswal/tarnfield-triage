@@ -2,11 +2,11 @@
   "use strict";
 
   const NOTIF_KIND_LABELS = {
-    BATCH_DIGEST: "Daily Assignment Digest",
-    FILE_ASSIGNED: "Submission Assigned",
-    FILE_ESCALATED: "Escalated / Returned",
-    BROKER_REMINDER: "Broker Follow-Up Reminder",
-    CLOSED_INCOMPLETE: "Closed — Missing Info",
+    BATCH_DIGEST: "Daily digest",
+    FILE_ASSIGNED: "Assigned to you",
+    FILE_ESCALATED: "Escalated",
+    BROKER_REMINDER: "Broker follow-up",
+    CLOSED_INCOMPLETE: "Closed (incomplete)",
   };
 
   function getCookie(name) {
@@ -20,20 +20,101 @@
     return div.innerHTML;
   }
 
-  // Show "waking up" overlay if a navigation/action takes > 3s (Render Free cold start).
-  let wakeTimer = null;
-  function showWakeLater() {
-    clearTimeout(wakeTimer);
-    wakeTimer = setTimeout(() => {
-      const el = document.getElementById("waking-overlay");
-      if (el) el.classList.add("show");
+  function cleanNotifTitle(raw) {
+    let s = String(raw || "Notification").trim();
+    s = s.replace(/^\[Tarnfield Underwriting\]\s*/i, "");
+    s = s.replace(/\s*-\s*Batch\s+\d{4}-\d{2}-\d{2}$/, "");
+    s = s.replace(/(\d+)\s+new\s+submission\(s\)\s+assigned/i, (_, n) =>
+      n === "1" ? "1 new submission assigned" : n + " new submissions assigned"
+    );
+    s = s.replace(/^File assigned:\s*/i, "Assigned: ");
+    s = s.replace(/^File escalated\/returned:\s*/i, "Escalated: ");
+    return s;
+  }
+
+  // Format any UTC timestamp into viewer's local timezone with zone abbreviation (e.g. "31 Dec, 10:54 AM IST")
+  function formatLocalTime(isoStr) {
+    if (!isoStr) return "—";
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return isoStr;
+    try {
+      const datePart = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(d);
+      const timePart = new Intl.DateTimeFormat(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+        timeZoneName: "short",
+      }).format(d);
+      return `${datePart}, ${timePart}`;
+    } catch (_e) {
+      return d.toLocaleString();
+    }
+  }
+
+  function applyLocalTimes(root) {
+    (root || document).querySelectorAll("[data-utc-time]").forEach((el) => {
+      const iso = el.getAttribute("data-utc-time");
+      if (iso) el.textContent = formatLocalTime(iso);
+    });
+  }
+
+  // Toast notifications
+  function showToast(message, kind) {
+    if (!message) return;
+    let stack = document.getElementById("toast-stack");
+    if (!stack) {
+      stack = document.createElement("div");
+      stack.id = "toast-stack";
+      stack.className = "toast-stack";
+      document.body.appendChild(stack);
+    }
+    const toast = document.createElement("div");
+    toast.className = "toast " + (kind === "err" ? "toast-err" : kind === "ok" ? "toast-ok" : "");
+    toast.setAttribute("role", "status");
+    toast.textContent = message;
+    stack.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = "0";
+      toast.style.transition = "opacity 0.25s ease";
+      setTimeout(() => toast.remove(), 260);
+    }, 4500);
+  }
+  window.tarnfieldToast = showToast;
+
+  // Modern thin top progress bar loader + 60s Retry button
+  let slowTimer = null;
+  let retryTimer = null;
+  function startLoader(labelText) {
+    const bar = document.getElementById("top-loader");
+    const status = document.getElementById("loader-status");
+    const statusText = document.getElementById("loader-status-text");
+    const retryBtn = document.getElementById("loader-retry-btn");
+    if (bar) bar.classList.add("active");
+    if (retryBtn) retryBtn.style.display = "none";
+    if (statusText) {
+      statusText.textContent = labelText || "Loading your workspace. This can take up to a minute the first time.";
+    }
+    clearTimeout(slowTimer);
+    clearTimeout(retryTimer);
+    slowTimer = setTimeout(() => {
+      if (status) status.classList.add("show");
     }, 3000);
+    retryTimer = setTimeout(() => {
+      if (retryBtn) retryBtn.style.display = "inline-flex";
+    }, 60000);
   }
-  function hideWake() {
-    clearTimeout(wakeTimer);
-    const el = document.getElementById("waking-overlay");
-    if (el) el.classList.remove("show");
+  function stopLoader() {
+    clearTimeout(slowTimer);
+    clearTimeout(retryTimer);
+    const bar = document.getElementById("top-loader");
+    const status = document.getElementById("loader-status");
+    if (bar) bar.classList.remove("active");
+    if (status) status.classList.remove("show");
   }
+  window.tarnfieldStartLoader = startLoader;
+  window.tarnfieldStopLoader = stopLoader;
+
+  // CSRF hidden input injection for POST forms + loader start
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
     if (form && form.tagName === "FORM" && (form.method || "").toUpperCase() === "POST") {
@@ -47,28 +128,83 @@
           form.appendChild(inp);
         }
       }
+      if (!form.hasAttribute("data-no-loader")) {
+        startLoader(form.getAttribute("data-loader-text") || undefined);
+      }
     }
-    showWakeLater();
   });
-  window.addEventListener("pageshow", () => hideWake());
+  window.addEventListener("pageshow", () => stopLoader());
 
-  // Notification bell polling (every 30s, vanilla JS, no websockets).
+  // Helper for inline fetch calls (CSRF header + loader)
+  window.tarnfieldFetch = async function (url, options) {
+    const opts = Object.assign({ credentials: "same-origin" }, options || {});
+    const headers = Object.assign({}, opts.headers || {});
+    if (opts.method && opts.method.toUpperCase() !== "GET") {
+      headers["X-CSRF-Token"] = getCookie("tarnfield_csrf");
+    }
+    opts.headers = headers;
+    startLoader();
+    try {
+      return await fetch(url, opts);
+    } finally {
+      stopLoader();
+    }
+  };
+
+  // Mobile sidebar drawer
+  const sidebar = document.getElementById("sidebar");
+  const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+  const mobileMenuBtn = document.getElementById("mobile-menu-btn");
+  function closeSidebar() {
+    if (sidebar) sidebar.classList.remove("open");
+    if (sidebarBackdrop) sidebarBackdrop.classList.remove("open");
+  }
+  if (mobileMenuBtn && sidebar && sidebarBackdrop) {
+    mobileMenuBtn.addEventListener("click", () => {
+      sidebar.classList.toggle("open");
+      sidebarBackdrop.classList.toggle("open");
+    });
+    sidebarBackdrop.addEventListener("click", closeSidebar);
+  }
+
+  // Dropdown menus (Bell & User menu)
   const bellBtn = document.getElementById("bell-btn");
-  const bellDropdown = document.getElementById("bell-dropdown");
-  const bellBadge = document.getElementById("bell-badge");
+  const bellPanel = document.getElementById("bell-panel");
+  const bellCount = document.getElementById("bell-count");
+  const bellSidebarBadge = document.getElementById("sidebar-unread-badge");
   const bellList = document.getElementById("bell-list");
+  const markAllBtn = document.getElementById("bell-mark-all");
+
+  const userBtn = document.getElementById("user-menu-btn");
+  const userPanel = document.getElementById("user-menu-panel");
+
+  function closeDropdowns() {
+    if (bellPanel) bellPanel.classList.remove("open");
+    if (userPanel) userPanel.classList.remove("open");
+  }
+  document.addEventListener("click", closeDropdowns);
+
+  function setUnreadBadges(count) {
+    const c = Number(count || 0);
+    if (bellCount) {
+      bellCount.textContent = String(c);
+      bellCount.style.display = c > 0 ? "inline-block" : "none";
+    }
+    if (bellSidebarBadge) {
+      bellSidebarBadge.textContent = String(c);
+      bellSidebarBadge.style.display = c > 0 ? "inline-block" : "none";
+    }
+  }
 
   async function refreshUnreadCount() {
-    if (!bellBadge) return;
+    if (!bellCount && !bellSidebarBadge) return;
     try {
       const resp = await fetch("/api/notifications/unread-count", { credentials: "same-origin" });
       if (!resp.ok) return;
       const data = await resp.json();
-      const count = Number(data.unread_count || 0);
-      bellBadge.textContent = String(count);
-      bellBadge.style.display = count > 0 ? "inline-block" : "none";
+      setUnreadBadges(data.unread_count);
     } catch (_err) {
-      // Ignore transient poll failure
+      // Ignore transient failure
     }
   }
 
@@ -78,54 +214,128 @@
       const resp = await fetch("/api/notifications/latest", { credentials: "same-origin" });
       if (!resp.ok) return;
       const data = await resp.json();
-      const items = data.items || [];
+      const items = (data.items || []).slice(0, 5);
       if (!items.length) {
-        bellList.innerHTML = '<div class="bell-dd-item"><span class="muted">You are all caught up — no notifications yet.</span></div>';
+        bellList.innerHTML = '<div class="dd-item"><span class="muted">You are all caught up.</span></div>';
         return;
       }
       bellList.innerHTML = items
         .map((n) => {
           const kindLabel = NOTIF_KIND_LABELS[n.kind] || "Notification";
-          const when = (n.created_at || "").slice(0, 16).replace("T", " ");
+          const when = formatLocalTime(n.created_at);
           return (
-            `<a class="bell-dd-item ${n.read_at ? "" : "unread"}" href="${escapeHtml(n.link || "/notifications")}">` +
-            `<strong>${escapeHtml(n.title)}</strong>` +
-            `<small>${escapeHtml(kindLabel)} &middot; ${escapeHtml(when)} UTC</small>` +
+            `<a class="dd-item ${n.read_at ? "" : "unread"}" href="${escapeHtml(n.link || "/notifications")}">` +
+            `<strong>${escapeHtml(cleanNotifTitle(n.title))}</strong>` +
+            `<small>${escapeHtml(kindLabel)} &middot; ${escapeHtml(when)}</small>` +
             `</a>`
           );
         })
         .join("");
     } catch (_err) {
-      bellList.innerHTML = '<div class="bell-dd-item"><span class="muted">Unable to load notifications right now.</span></div>';
+      bellList.innerHTML = '<div class="dd-item"><span class="muted">Unable to load notifications right now.</span></div>';
     }
   }
 
-  if (bellBtn && bellDropdown) {
+  if (bellBtn && bellPanel) {
     bellBtn.addEventListener("click", async (ev) => {
       ev.stopPropagation();
-      const willOpen = !bellDropdown.classList.contains("open");
-      bellDropdown.classList.toggle("open", willOpen);
+      const willOpen = !bellPanel.classList.contains("open");
+      closeDropdowns();
+      bellPanel.classList.toggle("open", willOpen);
       if (willOpen) await loadLatestNotifications();
     });
-    document.addEventListener("click", () => bellDropdown.classList.remove("open"));
-    bellDropdown.addEventListener("click", (ev) => ev.stopPropagation());
+    bellPanel.addEventListener("click", (ev) => ev.stopPropagation());
+    if (markAllBtn) {
+      markAllBtn.addEventListener("click", async () => {
+        const r = await window.tarnfieldFetch("/api/notifications/read-all", { method: "POST" });
+        if (r.ok) {
+          setUnreadBadges(0);
+          await loadLatestNotifications();
+          showToast("All notifications marked as read.", "ok");
+        }
+      });
+    }
     refreshUnreadCount();
     setInterval(refreshUnreadCount, 30000);
   }
 
-  // Expose helper for inline fetch forms (CSRF header).
-  window.tarnfieldFetch = async function (url, options) {
-    const opts = Object.assign({ credentials: "same-origin" }, options || {});
-    const headers = Object.assign({}, opts.headers || {});
-    if (opts.method && opts.method.toUpperCase() !== "GET") {
-      headers["X-CSRF-Token"] = getCookie("tarnfield_csrf");
+  if (userBtn && userPanel) {
+    userBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const willOpen = !userPanel.classList.contains("open");
+      closeDropdowns();
+      userPanel.classList.toggle("open", willOpen);
+    });
+    userPanel.addEventListener("click", (ev) => ev.stopPropagation());
+  }
+
+  // Slide-out drawer helpers
+  function openDrawer(drawerId) {
+    const drawer = document.getElementById(drawerId);
+    const backdrop = document.getElementById("drawer-backdrop");
+    if (!drawer) return;
+    document.querySelectorAll(".drawer.open").forEach((d) => d.classList.remove("open"));
+    if (backdrop) backdrop.classList.add("open");
+    drawer.classList.add("open");
+  }
+  function closeDrawers() {
+    document.querySelectorAll(".drawer.open").forEach((d) => d.classList.remove("open"));
+    const backdrop = document.getElementById("drawer-backdrop");
+    if (backdrop) backdrop.classList.remove("open");
+  }
+  window.openDrawer = openDrawer;
+  window.closeDrawers = closeDrawers;
+
+  document.addEventListener("click", (ev) => {
+    if (ev.target && (ev.target.id === "drawer-backdrop" || ev.target.closest("[data-close-drawer]"))) {
+      closeDrawers();
     }
-    opts.headers = headers;
-    showWakeLater();
-    try {
-      return await fetch(url, opts);
-    } finally {
-      hideWake();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      closeDrawers();
+      closeDropdowns();
+      closeSidebar();
     }
-  };
+  });
+
+  // Initial pass
+  document.addEventListener("DOMContentLoaded", () => {
+    applyLocalTimes(document);
+
+    // Show toast from server-rendered ?msg= or data-toast attributes
+    const toastEl = document.getElementById("initial-toast");
+    if (toastEl && toastEl.getAttribute("data-message")) {
+      showToast(toastEl.getAttribute("data-message"), toastEl.getAttribute("data-kind") || "ok");
+    }
+
+    // Retry button on slow loader
+    const retryBtn = document.getElementById("loader-retry-btn");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => window.location.reload());
+    }
+
+    // Auto-clickable rows
+    document.querySelectorAll("tr[data-href]").forEach((row) => {
+      row.addEventListener("click", (ev) => {
+        if (ev.target.closest("a, button, input, select, textarea, form")) return;
+        const href = row.getAttribute("data-href");
+        if (href) window.location.href = href;
+      });
+    });
+
+    // Collapsible message toggle (Outbox)
+    document.querySelectorAll("[data-toggle-body]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = document.getElementById(btn.getAttribute("data-toggle-body"));
+        if (!target) return;
+        const hidden = target.style.display === "none";
+        target.style.display = hidden ? "block" : "none";
+        btn.textContent = hidden ? "Hide message" : "Show message";
+      });
+    });
+  });
+
+  window.formatLocalTime = formatLocalTime;
+  window.applyLocalTimes = applyLocalTimes;
 })();

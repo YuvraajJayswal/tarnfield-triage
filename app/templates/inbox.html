@@ -1,0 +1,299 @@
+{% extends "base.html" %}
+{% block title %}Intake inbox — Tarnfield Underwriting{% endblock %}
+{% block page_heading %}Intake inbox{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Intake inbox</h1>
+    <p>Notifications are stored in the app. Nothing is sent to email. Last checked: <span data-utc-time="{{ last_checked_iso }}">{{ last_checked_display }}</span></p>
+  </div>
+  {% if user.role == 'ADMIN' %}
+  <div class="page-header-actions">
+    <form method="post" action="/api/inbox/check-mail" style="margin:0;">
+      <button type="submit" class="btn-secondary" {% if running_batch %}disabled{% endif %}>Check for new mail</button>
+    </form>
+    <form method="post" action="/api/admin/batches/run" style="margin:0;">
+      <button type="submit" {% if running_batch %}disabled{% endif %}>Process new mail</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+{% if running_batch %}
+<div class="alert alert-warn">A batch is running. Please wait before checking mail or starting another run.</div>
+{% endif %}
+
+{% if pending_batch %}
+<div class="card card-flush" style="border-color:#93b8e8;">
+  <div class="card-header" style="background:var(--blue-bg);">
+    <div>
+      <h2 class="card-title">Approve batch assignments</h2>
+      <p class="card-subtitle">Review the suggested underwriter for each new submission. Approving sends one digest notification per underwriter.</p>
+    </div>
+  </div>
+  <form method="post" action="/api/admin/batches/{{ pending_batch.id }}/approve-assignments">
+    <input type="hidden" name="expected_version" value="{{ pending_batch.version }}" />
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Submission</th>
+            <th>Authority needed</th>
+            <th>Suggested underwriter</th>
+            <th>Assign to</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sub in pending_subs %}
+          {% set ext_meta = pending_meta.get(sub.id) %}
+          {% set prop_user = users_map.get(sub.proposed_assignee_id) %}
+          <tr>
+            <td>
+              <a href="/submissions/{{ sub.id }}"><strong>{{ ext_meta.insured_name if ext_meta and ext_meta.insured_name else sub.reference_code }}</strong></a>
+              <div class="mono muted text-xs">{{ sub.reference_code }}</div>
+            </td>
+            <td>{{ sub.required_authority_level|authority_limit_label if sub.required_authority_level else 'Standard' }}</td>
+            <td>
+              {% if sub.pool_saturated_at_proposal %}
+              <span class="pill pill-amber">All at cap</span>
+              {% elif prop_user %}
+              <strong>{{ prop_user.full_name }}</strong>
+              <div class="muted text-xs">{{ prop_user.role|role_label }}</div>
+              {% else %}
+              <span class="muted">Select below</span>
+              {% endif %}
+            </td>
+            <td>
+              <select name="override_{{ sub.id }}" style="margin:0; min-width:210px;">
+                <option value="">Keep suggested</option>
+                {% for uw in uw_users %}
+                <option value="{{ uw.id }}" {% if sub.proposed_assignee_id == uw.id %}selected{% endif %}>{{ uw.full_name }} — {{ uw.role|role_label }}</option>
+                {% endfor %}
+              </select>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div style="padding:14px 20px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
+      <button type="submit">Approve batch</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+<div class="card card-flush">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Incoming messages</h2>
+      <p class="card-subtitle">{{ pluralize(inbox_rows|length, 'message') }} in mailbox &middot; Saved messages: {{ outbox_count }}</p>
+    </div>
+    {% if user.role == 'ADMIN' %}
+    <form method="post" action="/api/admin/sla-check" style="margin:0;">
+      <button type="submit" class="btn-secondary btn-sm">Check broker follow-ups</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Received</th>
+          <th>Sender</th>
+          <th>Subject</th>
+          <th>Attachments</th>
+          <th>Status</th>
+          <th>Submission</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in inbox_rows %}
+        {% set m = row.msg %}
+        <tr class="clickable-row" onclick="openInboxDetail('inbox-{{ m.id }}')">
+          <td class="nowrap"><span data-utc-time="{{ m.received_at|utc_iso }}">{{ m.received_at|fmt_datetime }}</span></td>
+          <td>
+            <strong>{{ m.sender_name or m.sender_email }}</strong>
+            {% if m.sender_name %}<div class="muted text-xs">{{ m.sender_email }}</div>{% endif %}
+          </td>
+          <td>{{ m.subject|humanize_text }}</td>
+          <td class="nowrap">{{ row.att_count }}</td>
+          <td><span class="pill {{ row.status_class }}">{{ row.status_label }}</span></td>
+          <td class="nowrap">
+            {% if row.sub %}
+            <a class="mono" href="/submissions/{{ row.sub.id }}">{{ row.sub.reference_code }}</a>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6">
+            <div class="empty-state">
+              <p>No emails are in the intake mailbox yet.</p>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header" style="margin-bottom:8px;">
+      <div>
+        <h2 class="card-title">Appetite guide</h2>
+        <p class="card-subtitle">Team-defined assumptions. Changing the active version affects new decisions only.</p>
+      </div>
+    </div>
+    {% if active_guide %}
+    <div class="kv-grid" style="margin-bottom:14px;">
+      <div>
+        <div class="kv-label">Active guide</div>
+        <div class="kv-val">Property and GL appetite guide, version {{ active_guide.version }}</div>
+      </div>
+      <div>
+        <div class="kv-label">Status</div>
+        <div class="kv-val"><span class="pill pill-green">Active</span></div>
+      </div>
+    </div>
+    {% else %}
+    <p class="muted">No active guide configured.</p>
+    {% endif %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <a class="btn btn-secondary btn-sm" href="/documents">View</a>
+      <a class="btn btn-secondary btn-sm" href="/documents?upload=1">Upload new version</a>
+    </div>
+  </div>
+
+  {% if user.role == 'ADMIN' %}
+  <div class="card">
+    <div class="card-header" style="margin-bottom:8px;">
+      <div>
+        <h2 class="card-title">Sample data</h2>
+        <p class="card-subtitle">Loads 10 sample broker emails for testing.</p>
+      </div>
+    </div>
+    <form method="post" action="/api/admin/inbox/seed" style="margin:0;">
+      <button class="btn-secondary" type="submit">Load sample emails</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card card-flush">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Batch history</h2>
+      <p class="card-subtitle">Past intake and follow-up processing runs.</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Started</th>
+          <th>Triggered by</th>
+          <th>Status</th>
+          <th>Summary</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in batches %}
+        <tr class="clickable-row" onclick="openBatchDetail('batch-{{ b.id }}')">
+          <td class="nowrap"><span data-utc-time="{{ b.started_at|utc_iso }}">{{ b.started_at|fmt_datetime }}</span></td>
+          <td class="nowrap">{{ b.trigger_source|trigger_label }}</td>
+          <td><span class="pill {{ b.status|batch_status_class }}">{{ b.status|batch_status_label }}</span></td>
+          <td class="muted">{{ b.emails_scanned }} scanned, {{ b.submissions_created }} created, {{ b.emails_deduped }} duplicates, {{ b.submissions_failed }} failed</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="4">
+            <div class="empty-state">
+              <p>No batch runs recorded yet.</p>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{# Hidden drawers for message and batch detail #}
+{% for row in inbox_rows %}
+{% set m = row.msg %}
+<aside id="inbox-{{ m.id }}" class="drawer" aria-label="Message details">
+  <div class="drawer-header">
+    <h3>Message details</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close-drawer>Close</button>
+  </div>
+  <div class="drawer-body">
+    <div class="kv-grid" style="margin-bottom:14px;">
+      <div>
+        <div class="kv-label">Sender</div>
+        <div class="kv-val">{{ m.sender_name or m.sender_email }}</div>
+        {% if m.sender_name %}<div class="muted text-xs">{{ m.sender_email }}</div>{% endif %}
+      </div>
+      <div>
+        <div class="kv-label">Received</div>
+        <div class="kv-val"><span data-utc-time="{{ m.received_at|utc_iso }}">{{ m.received_at|fmt_datetime }}</span></div>
+      </div>
+    </div>
+    <div style="margin-bottom:14px;">
+      <div class="kv-label">Subject</div>
+      <div style="font-weight:600; margin-top:2px;">{{ m.subject|humanize_text }}</div>
+    </div>
+    <div style="margin-bottom:16px;">
+      <div class="kv-label" style="margin-bottom:4px;">Body</div>
+      <pre style="white-space:pre-wrap; background:var(--surface-alt); border:1px solid var(--border); padding:12px; border-radius:8px; font-family:inherit; font-size:13px; margin:0;">{{ m.body_text|humanize_text if m.body_text else 'No message text.' }}</pre>
+    </div>
+    <div>
+      <div class="kv-label" style="margin-bottom:6px;">Attachments ({{ row.att_count }})</div>
+      {% for att in row.attachments %}
+      <div class="file-row" style="margin-bottom:6px;">
+        <span class="file-row-name">{{ att.filename }}</span>
+        <a class="btn btn-secondary btn-sm" href="/api/inbox/{{ m.id }}/attachments/{{ att.id }}">Download</a>
+      </div>
+      {% else %}
+      <p class="muted text-sm">No attachments.</p>
+      {% endfor %}
+    </div>
+  </div>
+</aside>
+{% endfor %}
+
+{% for b in batches %}
+<aside id="batch-{{ b.id }}" class="drawer" aria-label="Batch run details">
+  <div class="drawer-header">
+    <h3>Batch run details</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close-drawer>Close</button>
+  </div>
+  <div class="drawer-body">
+    <div class="kv-grid" style="margin-bottom:16px;">
+      <div><div class="kv-label">Started</div><div class="kv-val"><span data-utc-time="{{ b.started_at|utc_iso }}">{{ b.started_at|fmt_datetime }}</span></div></div>
+      <div><div class="kv-label">Status</div><div class="kv-val"><span class="pill {{ b.status|batch_status_class }}">{{ b.status|batch_status_label }}</span></div></div>
+      <div><div class="kv-label">Scanned</div><div class="kv-val">{{ b.emails_scanned }}</div></div>
+      <div><div class="kv-label">Created</div><div class="kv-val">{{ b.submissions_created }}</div></div>
+      <div><div class="kv-label">Duplicates skipped</div><div class="kv-val">{{ b.emails_deduped }}</div></div>
+      <div><div class="kv-label">Failed</div><div class="kv-val">{{ b.submissions_failed }}</div></div>
+      <div><div class="kv-label">Reminders logged</div><div class="kv-val">{{ b.broker_reminders_logged }}</div></div>
+      <div><div class="kv-label">Auto-closed</div><div class="kv-val">{{ b.broker_auto_closed }}</div></div>
+    </div>
+    {% if b.error_message %}
+    <div class="alert alert-err">{{ b.error_message }}</div>
+    {% endif %}
+  </div>
+</aside>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function openInboxDetail(id) { window.openDrawer(id); }
+  function openBatchDetail(id) { window.openDrawer(id); }
+</script>
+{% endblock %}

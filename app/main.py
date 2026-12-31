@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import csv
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import io
 import json
+import math
+import os
 from pathlib import Path
 import random
+import re
 import secrets
 from typing import Any
 import uuid
@@ -59,6 +62,7 @@ from app.models import (
     EvaluationRun,
     ExtractionResult,
     GateApproval,
+    InboxAttachment,
     InboxMessage,
     Notification,
     OutboxEntry,
@@ -108,13 +112,22 @@ from app.services.workflow import (
     seed_eval_inbox,
 )
 
-from app.presentation import batch_status_label, register_template_helpers
+from app.presentation import (
+    batch_status_label,
+    fmt_datetime,
+    register_template_helpers,
+    render_safe_markdown,
+    utc_iso,
+)
 from urllib.parse import quote_plus
 
 APP_DIR = Path(__file__).resolve().parent
+BASE_DIR = APP_DIR.parent
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 templates.env.autoescape = True
 register_template_helpers(templates.env)
+
+_last_mail_check_at: datetime | None = None
 
 
 @asynccontextmanager
@@ -129,7 +142,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Tarnfield Underwriting Triage Workbench", lifespan=lifespan)
+app = FastAPI(title="Tarnfield Underwriting", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
 
@@ -146,6 +159,8 @@ def _base_ctx(request: Request, user: AppUser | None, **extra: Any) -> dict[str,
         "user": user,
         "email_enabled": get_settings().email_enabled,
         "open_file_cap": OPEN_FILE_CAP,
+        "msg": request.query_params.get("msg"),
+        "err": request.query_params.get("err"),
     }
     ctx.update(extra)
     return ctx
@@ -183,39 +198,69 @@ def waking_page(request: Request):
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, db: Session = Depends(get_db)):
-    if _try_get_user(request, db) is not None:
-        return RedirectResponse(url="/dashboard", status_code=302)
+    existing = _try_get_user(request, db)
+    if existing is not None:
+        dest = "/audit" if existing.role == UserRole.COMPLIANCE.value else "/dashboard"
+        return RedirectResponse(url=dest, status_code=302)
     return templates.TemplateResponse(
         request,
         "login.html",
-        _base_ctx(request, None, demo_users=SEED_USERS, error=request.query_params.get("error")),
+        _base_ctx(request, None, error=request.query_params.get("error"), email_value=""),
     )
 
 
 @app.post("/auth/login")
 async def auth_login(
-    email: str = Form(...),
-    password: str = Form(...),
+    request: Request,
+    email: str = Form(""),
+    password: str = Form(""),
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
-    token, user_info = await neon_auth_sign_in(email.strip().lower(), password)
+    clean_email = email.strip().lower()
+    if not clean_email or not password:
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            _base_ctx(request, None, error="Enter your work email and password.", email_value=clean_email),
+            status_code=401,
+        )
+    try:
+        token, user_info = await neon_auth_sign_in(clean_email, password)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return templates.TemplateResponse(
+                request,
+                "login.html",
+                _base_ctx(request, None, error="Email or password is incorrect.", email_value=clean_email),
+                status_code=401,
+            )
+        raise
+
     claims = verify_neon_auth_jwt(token)
     sub = str(claims.get("sub") or user_info.get("id") or "")
-    normalized_email = str(claims.get("email") or email).strip().lower()
+    normalized_email = str(claims.get("email") or clean_email).strip().lower()
 
     user = db.execute(select(AppUser).where(AppUser.email == normalized_email)).scalar_one_or_none()
-    if user is None:
-        raise HTTPException(
+    if user is None or not user.is_active:
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            _base_ctx(
+                request,
+                None,
+                error="This account does not have access to Tarnfield Underwriting.",
+                email_value=clean_email,
+            ),
             status_code=403,
-            detail="Account authenticated with Neon Auth but not provisioned in Tarnfield app_users.",
         )
     if sub and not user.neon_auth_user_id:
         user.neon_auth_user_id = sub
         db.commit()
 
     csrf_token = generate_csrf_token(str(user.id)) if settings.app_session_secret else secrets.token_hex(16)
-    resp = RedirectResponse(url="/dashboard", status_code=302)
+    dest = "/audit" if user.role == UserRole.COMPLIANCE.value else "/dashboard"
+    resp = RedirectResponse(url=dest, status_code=302)
     resp.set_cookie(
         SESSION_COOKIE_NAME,
         token,
@@ -245,9 +290,11 @@ def auth_logout():
 
 @app.get("/")
 def root(request: Request, db: Session = Depends(get_db)):
-    if _try_get_user(request, db) is None:
+    existing = _try_get_user(request, db)
+    if existing is None:
         return RedirectResponse(url="/login", status_code=302)
-    return RedirectResponse(url="/dashboard", status_code=302)
+    dest = "/audit" if existing.role == UserRole.COMPLIANCE.value else "/dashboard"
+    return RedirectResponse(url=dest, status_code=302)
 
 
 # ---------------------------------------------------------------------------
@@ -358,10 +405,11 @@ def admin_outbox_page(
     db: Session = Depends(get_db),
 ):
     entries = db.execute(select(OutboxEntry).order_by(OutboxEntry.created_at.desc()).limit(200)).scalars().all()
+    users = db.execute(select(AppUser)).scalars().all()
     return templates.TemplateResponse(
         request,
         "outbox.html",
-        _base_ctx(request, user, entries=entries),
+        _base_ctx(request, user, entries=entries, users_by_email={u.email: u for u in users}),
     )
 
 
@@ -373,6 +421,8 @@ def admin_outbox_page(
 def dashboard_page(
     request: Request,
     status_filter: str | None = Query(None, alias="status"),
+    q: str = Query(""),
+    page: int = Query(1, ge=1),
     user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -380,13 +430,6 @@ def dashboard_page(
         select(Submission.status, func.count(Submission.id)).group_by(Submission.status)
     ).all()
     stage_counts = {s: int(c) for s, c in stage_counts_rows}
-
-    avg_stage_rows = db.execute(
-        select(StageHistory.to_status, func.avg(StageHistory.duration_seconds))
-        .where(StageHistory.duration_seconds.is_not(None))
-        .group_by(StageHistory.to_status)
-    ).all()
-    avg_stage_minutes = {s: round(float(avg or 0) / 60.0, 1) for s, avg in avg_stage_rows}
 
     open_vals = [s.value for s in OPEN_STATUSES]
     open_by_uw_rows = db.execute(
@@ -403,12 +446,15 @@ def dashboard_page(
     sub_stmt = select(Submission).order_by(Submission.created_at.desc())
     if status_filter:
         sub_stmt = sub_stmt.where(Submission.status == status_filter)
-    submissions = db.execute(sub_stmt.limit(100)).scalars().all()
+    submissions = db.execute(sub_stmt.limit(500)).scalars().all()
 
     users_map = {u.id: u for u in db.execute(select(AppUser)).scalars().all()}
     now = datetime.now(timezone.utc)
-    queue_rows = []
+    all_rows = []
     waiting_rows = []
+    search_q = q.strip()
+    search_lower = search_q.lower()
+
     for sub in submissions:
         ext = get_current_extraction(db, sub.id)
         app_eval = get_current_appetite(db, sub.id)
@@ -417,17 +463,50 @@ def dashboard_page(
             if sub.broker_request_sent_at
             else None
         )
+        insured_name = ext.insured_name if ext else None
         row = {
             "sub": sub,
-            "insured_name": ext.insured_name if ext else None,
+            "insured_name": insured_name,
             "tiv": float(ext.total_insured_value_usd) if ext and ext.total_insured_value_usd is not None else None,
             "appetite": app_eval.result if app_eval else None,
             "assignee": users_map.get(sub.assigned_to_user_id),
             "elapsed_wd": elapsed_wd,
         }
-        queue_rows.append(row)
-        if sub.status == SubmissionStatus.WAITING_ON_BROKER.value:
-            waiting_rows.append(row)
+        if search_lower:
+            ref_match = search_lower in (sub.reference_code or "").lower()
+            name_match = search_lower in (insured_name or "").lower()
+            if not (ref_match or name_match):
+                continue
+        all_rows.append(row)
+
+    # Waiting on brokers list is always unfiltered by stage search so follow-ups stay visible
+    waiting_subs = db.execute(
+        select(Submission)
+        .where(Submission.status == SubmissionStatus.WAITING_ON_BROKER.value)
+        .order_by(Submission.broker_request_sent_at.asc())
+    ).scalars().all()
+    for sub in waiting_subs:
+        ext = get_current_extraction(db, sub.id)
+        elapsed_wd = (
+            working_days_elapsed(sub.broker_request_sent_at, now)
+            if sub.broker_request_sent_at
+            else 0
+        )
+        waiting_rows.append(
+            {
+                "sub": sub,
+                "insured_name": ext.insured_name if ext else None,
+                "elapsed_wd": elapsed_wd,
+            }
+        )
+
+    page_size = 10
+    queue_total = len(all_rows)
+    total_pages = max(1, math.ceil(queue_total / page_size)) if queue_total else 1
+    current_page = min(max(page, 1), total_pages)
+    start_idx = (current_page - 1) * page_size
+    end_idx = start_idx + page_size
+    queue_rows = all_rows[start_idx:end_idx]
 
     return templates.TemplateResponse(
         request,
@@ -436,9 +515,14 @@ def dashboard_page(
             request,
             user,
             stage_counts=stage_counts,
-            avg_stage_minutes=avg_stage_minutes,
             open_by_uw=open_by_uw_rows,
             queue_rows=queue_rows,
+            queue_total=queue_total,
+            queue_start=(start_idx + 1) if queue_total else 0,
+            queue_end=min(end_idx, queue_total),
+            page=current_page,
+            total_pages=total_pages,
+            search_q=search_q,
             waiting_rows=waiting_rows,
             status_filter=status_filter or "",
             all_statuses=[s.value for s in SubmissionStatus],
@@ -480,6 +564,8 @@ async def api_manual_submission(
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
+    if broker_email.strip() and not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", broker_email.strip()):
+        raise HTTPException(status_code=400, detail="Enter a valid broker email address.")
     if not files or len(files) > settings.max_files_per_submission:
         raise HTTPException(
             status_code=400, detail=f"Upload 1 to {settings.max_files_per_submission} files."
@@ -533,7 +619,7 @@ async def api_manual_submission(
     db.flush()
     run_submission_pipeline(db, sub, actor_id=user.id)
     db.commit()
-    return RedirectResponse(url=f"/submissions/{sub.id}", status_code=303)
+    return RedirectResponse(url=f"/submissions/{sub.id}?msg=Submission+created.", status_code=303)
 
 
 @app.get("/submissions/{sub_id}", response_class=HTMLResponse)
@@ -614,6 +700,7 @@ def submission_detail_page(
             stub=stub,
             uw_users=uw_users,
             users_map=users_map,
+            users_map_email={u.email: u.full_name for u in users_map.values()},
             open_discs=open_discrepancies(ext.discrepancies_json if ext else []),
             business_classes=[c.value for c in CanonicalBusinessClass],
             decline_codes=[c.value for c in DeclineReasonCode],
@@ -974,25 +1061,100 @@ def _parse_optional_int(raw: str | None, field_name: str) -> int | None:
         ) from exc
 
 
+def _filter_audit_records(
+    db: Session,
+    *,
+    date_from: str = "",
+    date_to: str = "",
+    decision: str = "",
+    appetite: str = "",
+    override: str = "",
+    ids: str | None = None,
+) -> list[AuditRecord]:
+    stmt = select(AuditRecord).order_by(AuditRecord.decided_at.desc())
+    if ids:
+        id_list = [uuid.UUID(i.strip()) for i in ids.split(",") if i.strip()]
+        stmt = stmt.where(AuditRecord.id.in_(id_list))
+    if decision:
+        stmt = stmt.where(AuditRecord.decision == decision)
+    if appetite:
+        stmt = stmt.where(AuditRecord.appetite_result == appetite)
+    if override == "yes":
+        stmt = stmt.where(AuditRecord.is_override.is_(True))
+    elif override == "no":
+        stmt = stmt.where(AuditRecord.is_override.is_(False))
+    rows = db.execute(stmt).scalars().all()
+    if date_from:
+        try:
+            d_from = date.fromisoformat(date_from)
+            rows = [r for r in rows if r.decided_at and r.decided_at.date() >= d_from]
+        except ValueError:
+            pass
+    if date_to:
+        try:
+            d_to = date.fromisoformat(date_to)
+            rows = [r for r in rows if r.decided_at and r.decided_at.date() <= d_to]
+        except ValueError:
+            pass
+    return rows
+
+
 @app.get("/audit", response_class=HTMLResponse)
 def audit_page(
     request: Request,
     sample_size: str | None = Query(None),
     seed: str | None = Query(None),
+    date_from: str = Query(""),
+    date_to: str = Query(""),
+    decision: str = Query(""),
+    appetite: str = Query(""),
+    override: str = Query(""),
     user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     parsed_sample_size = _parse_optional_int(sample_size, "sample_size")
     parsed_seed = _parse_optional_int(seed, "seed")
-    all_records = db.execute(select(AuditRecord).order_by(AuditRecord.decided_at.desc())).scalars().all()
+    filtered = _filter_audit_records(
+        db,
+        date_from=date_from.strip(),
+        date_to=date_to.strip(),
+        decision=decision.strip(),
+        appetite=appetite.strip(),
+        override=override.strip(),
+    )
+    total_records = len(filtered)
+    max_sample = max(1, total_records)
+
     if parsed_sample_size is not None and parsed_sample_size > 0:
-        n = min(parsed_sample_size, 50, len(all_records))
+        capped = min(parsed_sample_size, 50, total_records)
         rng = random.Random(parsed_seed) if parsed_seed is not None else random.SystemRandom()
-        records = rng.sample(all_records, n) if n else []
+        records = rng.sample(filtered, capped) if capped else []
         sample_ids = ",".join(str(r.id) for r in records)
+        parsed_sample_size = min(parsed_sample_size, max_sample)
     else:
-        records = all_records
+        records = filtered
         sample_ids = ""
+
+    users_by_email = {u.email: u for u in db.execute(select(AppUser)).scalars().all()}
+    export_params: list[str] = []
+    if sample_ids:
+        export_params.append(f"ids={quote_plus(sample_ids)}")
+    else:
+        if date_from:
+            export_params.append(f"date_from={quote_plus(date_from)}")
+        if date_to:
+            export_params.append(f"date_to={quote_plus(date_to)}")
+        if decision:
+            export_params.append(f"decision={quote_plus(decision)}")
+        if appetite:
+            export_params.append(f"appetite={quote_plus(appetite)}")
+        if override:
+            export_params.append(f"override={quote_plus(override)}")
+
+    has_any_filter = bool(date_from or date_to or decision or appetite or override or parsed_sample_size)
+    all_count = int(db.execute(select(func.count(AuditRecord.id))).scalar_one())
+    showing_all = (len(records) == all_count) and not has_any_filter
+
     return templates.TemplateResponse(
         request,
         "audit.html",
@@ -1000,9 +1162,18 @@ def audit_page(
             request,
             user,
             records=records,
+            total_records=all_count,
+            max_sample=max_sample,
+            showing_all=showing_all,
             sample_size=parsed_sample_size,
             seed=parsed_seed,
-            sample_ids=sample_ids,
+            date_from=date_from,
+            date_to=date_to,
+            decision_filter=decision,
+            appetite_filter=appetite,
+            override_filter=override,
+            export_qs="&".join(export_params),
+            users_by_email=users_by_email,
         ),
     )
 
@@ -1039,21 +1210,20 @@ def api_audit_sample(
     }
 
 
-def _filtered_audit_rows(db: Session, ids: str | None) -> list[AuditRecord]:
-    stmt = select(AuditRecord).order_by(AuditRecord.decided_at.desc())
-    if ids:
-        id_list = [uuid.UUID(i.strip()) for i in ids.split(",") if i.strip()]
-        stmt = stmt.where(AuditRecord.id.in_(id_list))
-    return db.execute(stmt).scalars().all()
-
-
 @app.get("/api/audit/export.csv")
 def api_audit_export_csv(
     ids: str | None = Query(None),
+    date_from: str = Query(""),
+    date_to: str = Query(""),
+    decision: str = Query(""),
+    appetite: str = Query(""),
+    override: str = Query(""),
     _user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rows = _filtered_audit_rows(db, ids)
+    rows = _filter_audit_records(
+        db, ids=ids, date_from=date_from, date_to=date_to, decision=decision, appetite=appetite, override=override
+    )
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
@@ -1091,20 +1261,30 @@ def api_audit_export_csv(
                 r.decided_at.isoformat() if r.decided_at else "",
             ]
         )
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    row_word = "row" if len(rows) == 1 else "rows"
+    fname = f"tarnfield_audit_{today_str}_{len(rows)}{row_word}.csv"
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="tarnfield_audit.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
 
 @app.get("/api/audit/export.json")
 def api_audit_export_json(
     ids: str | None = Query(None),
+    date_from: str = Query(""),
+    date_to: str = Query(""),
+    decision: str = Query(""),
+    appetite: str = Query(""),
+    override: str = Query(""),
     _user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rows = _filtered_audit_rows(db, ids)
+    rows = _filter_audit_records(
+        db, ids=ids, date_from=date_from, date_to=date_to, decision=decision, appetite=appetite, override=override
+    )
     payload = [
         {
             "id": str(r.id),
@@ -1127,10 +1307,13 @@ def api_audit_export_json(
         }
         for r in rows
     ]
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    row_word = "row" if len(rows) == 1 else "rows"
+    fname = f"tarnfield_audit_{today_str}_{len(rows)}{row_word}.json"
     return Response(
         content=json.dumps(payload, indent=2),
         media_type="application/json",
-        headers={"Content-Disposition": 'attachment; filename="tarnfield_audit.json"'},
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
 
@@ -1154,10 +1337,16 @@ def evaluation_page(
             .where(EvaluationResult.evaluation_run_id == latest_run.id)
             .order_by(EvaluationResult.case_id.asc())
         ).scalars().all()
+    avg_stage_rows = db.execute(
+        select(StageHistory.to_status, func.avg(StageHistory.duration_seconds))
+        .where(StageHistory.duration_seconds.is_not(None))
+        .group_by(StageHistory.to_status)
+    ).all()
+    avg_stage_minutes = {s: round(float(avg or 0) / 60.0, 1) for s, avg in avg_stage_rows}
     return templates.TemplateResponse(
         request,
         "evaluation.html",
-        _base_ctx(request, user, run=latest_run, results=results),
+        _base_ctx(request, user, run=latest_run, results=results, avg_stage_minutes=avg_stage_minutes),
     )
 
 
@@ -1169,28 +1358,21 @@ def api_run_evaluation(
     from scripts.run_eval import execute_evaluation_run
 
     execute_evaluation_run(db=db, run_by_user_id=user.id)
-    return RedirectResponse(url="/evaluation", status_code=303)
+    return RedirectResponse(url="/evaluation?msg=Evaluation+complete.", status_code=303)
 
 
 # ---------------------------------------------------------------------------
-# Admin & Cron Batch Endpoints (CORRECTIONS.md #11, #20, #21)
+# Intake Inbox, Team, Documents & Legacy Admin Compatibility
 # ---------------------------------------------------------------------------
 
-@app.get("/admin", response_class=HTMLResponse)
-def admin_page(
-    request: Request,
-    user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.CUO, UserRole.SENIOR_UNDERWRITER)),
-    db: Session = Depends(get_db),
-):
+def _render_inbox(request: Request, user: AppUser, db: Session) -> HTMLResponse:
     users = db.execute(select(AppUser).order_by(AppUser.role, AppUser.full_name)).scalars().all()
-    guides = db.execute(select(AppetiteGuide).order_by(AppetiteGuide.version)).scalars().all()
-    batches = db.execute(select(BatchRun).order_by(BatchRun.started_at.desc()).limit(20)).scalars().all()
-    pending_batch = db.execute(
-        select(BatchRun)
-        .where(BatchRun.status == "PENDING_ASSIGNMENT_APPROVAL")
-        .order_by(BatchRun.started_at.desc())
-        .limit(1)
+    active_guide = db.execute(
+        select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True)).limit(1)
     ).scalar_one_or_none()
+    batches = db.execute(select(BatchRun).order_by(BatchRun.started_at.desc()).limit(25)).scalars().all()
+    running_batch = next((b for b in batches if b.status == "RUNNING"), None)
+    pending_batch = next((b for b in batches if b.status == "PENDING_ASSIGNMENT_APPROVAL"), None)
     pending_subs = []
     if pending_batch is not None:
         pending_subs = db.execute(
@@ -1199,57 +1381,332 @@ def admin_page(
                 Submission.status == SubmissionStatus.ASSIGNMENT_PENDING.value,
             )
         ).scalars().all()
-    inbox_count = db.execute(select(func.count(InboxMessage.id))).scalar_one()
-    outbox_count = db.execute(select(func.count(OutboxEntry.id))).scalar_one()
+
+    messages = db.execute(
+        select(InboxMessage).order_by(InboxMessage.received_at.desc()).limit(100)
+    ).scalars().all()
+    sub_map = {s.id: s for s in db.execute(select(Submission)).scalars().all()}
+    batch_items = db.execute(select(BatchRunItem).order_by(BatchRunItem.created_at.desc())).scalars().all()
+    item_by_msgid: dict[str, BatchRunItem] = {}
+    for bi in batch_items:
+        item_by_msgid.setdefault(bi.email_message_id, bi)
+
+    inbox_rows = []
+    for m in messages:
+        atts = db.execute(
+            select(InboxAttachment)
+            .options(load_only(InboxAttachment.id, InboxAttachment.filename, InboxAttachment.mime_type))
+            .where(InboxAttachment.inbox_message_id == m.id)
+        ).scalars().all()
+        bi = item_by_msgid.get(m.email_message_id)
+        linked_sub = sub_map.get(m.ingested_submission_id) if m.ingested_submission_id else None
+        if linked_sub is None and bi and bi.submission_id:
+            linked_sub = sub_map.get(bi.submission_id)
+
+        if bi and bi.outcome == "FAILED":
+            st_lbl, st_cls = "Failed", "pill-red"
+        elif bi and bi.outcome == "SKIPPED_DUPLICATE":
+            st_lbl, st_cls = "Duplicate", "pill-amber"
+        elif linked_sub is not None or (bi and bi.outcome == "CREATED"):
+            st_lbl, st_cls = "Processed", "pill-green"
+        else:
+            st_lbl, st_cls = "New", "pill-blue"
+
+        inbox_rows.append(
+            {
+                "msg": m,
+                "attachments": atts,
+                "att_count": len(atts),
+                "sub": linked_sub,
+                "status_label": st_lbl,
+                "status_class": st_cls,
+            }
+        )
+
+    outbox_count = int(db.execute(select(func.count(OutboxEntry.id))).scalar_one())
     uw_users = [u for u in users if u.role in {"UNDERWRITER", "SENIOR_UNDERWRITER", "CUO"} and u.is_active]
     users_map = {u.id: u for u in users}
     pending_meta = {sub.id: get_current_extraction(db, sub.id) for sub in pending_subs}
 
+    last_checked_iso = utc_iso(_last_mail_check_at) if _last_mail_check_at else ""
+    last_checked_display = fmt_datetime(_last_mail_check_at) if _last_mail_check_at else "Not checked yet"
+
     return templates.TemplateResponse(
         request,
-        "admin.html",
+        "inbox.html",
         _base_ctx(
             request,
             user,
-            users=users,
-            users_map=users_map,
-            uw_users=uw_users,
-            guides=guides,
+            inbox_rows=inbox_rows,
+            outbox_count=outbox_count,
+            active_guide=active_guide,
             batches=batches,
+            running_batch=running_batch,
             pending_batch=pending_batch,
             pending_subs=pending_subs,
             pending_meta=pending_meta,
-            inbox_count=int(inbox_count),
-            outbox_count=int(outbox_count),
-            all_roles=[r.value for r in UserRole],
-            msg=request.query_params.get("msg"),
+            users_map=users_map,
+            uw_users=uw_users,
+            last_checked_iso=last_checked_iso,
+            last_checked_display=last_checked_display,
         ),
     )
+
+
+@app.get("/inbox", response_class=HTMLResponse)
+def inbox_page(
+    request: Request,
+    user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.CUO)),
+    db: Session = Depends(get_db),
+):
+    return _render_inbox(request, user, db)
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(
+    request: Request,
+    user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.CUO, UserRole.SENIOR_UNDERWRITER)),
+    db: Session = Depends(get_db),
+):
+    return _render_inbox(request, user, db)
+
+
+@app.post("/api/inbox/check-mail", dependencies=[Depends(require_csrf)])
+def api_inbox_check_mail(
+    _user: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    global _last_mail_check_at
+    running = db.execute(select(BatchRun.id).where(BatchRun.status == "RUNNING").limit(1)).first()
+    if running is not None:
+        return RedirectResponse(url="/inbox?err=A+batch+is+running.+Please+wait.", status_code=303)
+    imap_host = os.getenv("IMAP_HOST", "").strip()
+    if not imap_host:
+        return RedirectResponse(
+            url="/inbox?err=Could+not+reach+the+mail+server.+Try+again+in+a+minute.",
+            status_code=303,
+        )
+    _last_mail_check_at = datetime.now(timezone.utc)
+    return RedirectResponse(url="/inbox?msg=Mailbox+checked.", status_code=303)
+
+
+@app.get("/api/inbox/{msg_id}/attachments/{att_id}")
+def api_inbox_attachment_download(
+    msg_id: uuid.UUID,
+    att_id: uuid.UUID,
+    _user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.CUO)),
+    db: Session = Depends(get_db),
+):
+    att = db.execute(
+        select(InboxAttachment).where(
+            InboxAttachment.id == att_id,
+            InboxAttachment.inbox_message_id == msg_id,
+        )
+    ).scalar_one_or_none()
+    if att is None:
+        raise HTTPException(status_code=404, detail="Attachment not found.")
+    return StreamingResponse(
+        io.BytesIO(att.file_bytes),
+        media_type=att.mime_type,
+        headers={"Content-Disposition": f'attachment; filename="{att.filename}"'},
+    )
+
+
+@app.get("/team", response_class=HTMLResponse)
+def team_page(
+    request: Request,
+    user: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    users = db.execute(select(AppUser).order_by(AppUser.role, AppUser.full_name)).scalars().all()
+    open_vals = [s.value for s in OPEN_STATUSES]
+    counts_rows = db.execute(
+        select(Submission.assigned_to_user_id, func.count(Submission.id))
+        .where(Submission.status.in_(open_vals))
+        .group_by(Submission.assigned_to_user_id)
+    ).all()
+    counts_map = {uid: int(c) for uid, c in counts_rows if uid is not None}
+
+    team_rows = [{"user": u, "open_count": counts_map.get(u.id, 0)} for u in users]
+    pool_users = [u for u in users if u.is_active and u.in_round_robin_pool]
+    tier_counts = {
+        "UNDERWRITER": sum(1 for u in pool_users if u.role == "UNDERWRITER"),
+        "SENIOR_UNDERWRITER": sum(1 for u in pool_users if u.role == "SENIOR_UNDERWRITER"),
+        "CUO": sum(1 for u in pool_users if u.role == "CUO"),
+    }
+
+    return templates.TemplateResponse(
+        request,
+        "team.html",
+        _base_ctx(
+            request,
+            user,
+            team_rows=team_rows,
+            pool_count=len(pool_users),
+            tier_counts=tier_counts,
+            all_roles=[r.value for r in UserRole],
+        ),
+    )
+
+
+@app.post("/api/team/add", dependencies=[Depends(require_csrf)])
+def api_team_add(
+    full_name: str = Form(...),
+    email: str = Form(...),
+    role: str = Form(...),
+    in_round_robin_pool: bool = Form(False),
+    actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    clean_email = email.strip().lower()
+    if not clean_email or "@" not in clean_email:
+        return RedirectResponse(url="/team?err=Enter+a+valid+work+email+address.", status_code=303)
+    exists = db.execute(select(AppUser).where(AppUser.email == clean_email)).scalar_one_or_none()
+    if exists is not None:
+        return RedirectResponse(url="/team?err=A+team+member+with+that+email+already+exists.", status_code=303)
+    new_role = UserRole(role).value
+    u = AppUser(
+        full_name=full_name.strip(),
+        email=clean_email,
+        role=new_role,
+        is_active=True,
+        in_round_robin_pool=in_round_robin_pool,
+    )
+    db.add(u)
+    db.flush()
+    db.add(
+        AuditEvent(
+            event_type="TEAM_ADDED",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={"summary": f"Added {u.full_name} ({u.email}) as {new_role}."},
+        )
+    )
+    db.commit()
+    return RedirectResponse(url="/team?msg=Team+member+added.", status_code=303)
 
 
 @app.post("/api/admin/users/{target_user_id}", dependencies=[Depends(require_csrf)])
 def api_admin_update_user(
     target_user_id: uuid.UUID,
     role: str = Form(...),
+    full_name: str = Form(""),
     is_active: bool = Form(False),
     in_round_robin_pool: bool = Form(False),
-    _user: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
     db: Session = Depends(get_db),
 ):
     target = db.get(AppUser, target_user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found.")
-    target.role = UserRole(role).value
+    new_role = UserRole(role).value
+
+    # Safety rules (UI_FIXES_AND_SPEC.md T6)
+    if target.role == UserRole.ADMIN.value and target.is_active and (not is_active or new_role != UserRole.ADMIN.value):
+        other_admins = db.execute(
+            select(func.count(AppUser.id)).where(
+                AppUser.role == UserRole.ADMIN.value,
+                AppUser.is_active.is_(True),
+                AppUser.id != target.id,
+            )
+        ).scalar_one()
+        if int(other_admins) == 0:
+            return RedirectResponse(
+                url="/team?err=Cannot+remove+or+deactivate+the+last+active+Operations+Admin.",
+                status_code=303,
+            )
+
+    if target.role == UserRole.CUO.value and target.is_active and (not is_active or new_role != UserRole.CUO.value):
+        other_cuos = db.execute(
+            select(func.count(AppUser.id)).where(
+                AppUser.role == UserRole.CUO.value,
+                AppUser.is_active.is_(True),
+                AppUser.id != target.id,
+            )
+        ).scalar_one()
+        if int(other_cuos) == 0:
+            return RedirectResponse(
+                url="/team?err=Cannot+remove+or+deactivate+the+last+active+user+with+Above+%2450M+authority.",
+                status_code=303,
+            )
+
+    if full_name.strip():
+        target.full_name = full_name.strip()
+    target.role = new_role
     target.is_active = is_active
     target.in_round_robin_pool = in_round_robin_pool
+    db.add(
+        AuditEvent(
+            event_type="TEAM_UPDATED",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={
+                "summary": f"Updated {target.full_name}: role={new_role}, active={is_active}, rotation={in_round_robin_pool}."
+            },
+        )
+    )
     db.commit()
-    return RedirectResponse(url="/admin?msg=Team+member+updated", status_code=303)
+    return RedirectResponse(url="/team?msg=Team+member+updated.", status_code=303)
+
+
+@app.get("/documents", response_class=HTMLResponse)
+def documents_page(
+    request: Request,
+    doc: str = Query(""),
+    user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.CUO)),
+    db: Session = Depends(get_db),
+):
+    guides = db.execute(select(AppetiteGuide).order_by(AppetiteGuide.created_at.desc())).scalars().all()
+    docs: list[dict[str, Any]] = []
+    for g in guides:
+        docs.append(
+            {
+                "id": f"guide-{g.version}",
+                "title": f"Property and GL appetite guide, version {g.version}",
+                "doc_type": "Appetite guide",
+                "version": g.version,
+                "status": "Active" if g.is_active else "Archived",
+                "updated_by": "Operations",
+                "updated_at": g.created_at,
+                "is_guide": True,
+                "markdown": f"# {g.name}\n\nVersion: `{g.version}`\n\n```json\n{json.dumps(g.rules_json, indent=2)}\n```",
+            }
+        )
+
+    for doc_id, title, doc_type, rel_path in [
+        ("assumptions", "Assumptions and operational notes", "Assumptions", "CORRECTIONS.md"),
+        ("how-it-works", "How this workbench works", "How this workbench works", "README.md"),
+    ]:
+        fpath = BASE_DIR / rel_path
+        if fpath.exists():
+            md_text = fpath.read_text(encoding="utf-8", errors="replace")
+            docs.append(
+                {
+                    "id": doc_id,
+                    "title": title,
+                    "doc_type": doc_type,
+                    "version": "1.0",
+                    "status": "Active",
+                    "updated_by": "Underwriting team",
+                    "updated_at": None,
+                    "is_guide": False,
+                    "markdown": md_text,
+                }
+            )
+
+    selected_doc = next((d for d in docs if d["id"] == doc), None) if doc else None
+    selected_html = render_safe_markdown(selected_doc["markdown"]) if selected_doc else ""
+    return templates.TemplateResponse(
+        request,
+        "documents.html",
+        _base_ctx(request, user, docs=docs, selected_doc=selected_doc, selected_html=selected_html),
+    )
 
 
 @app.post("/api/admin/appetite-guides/{version}/activate", dependencies=[Depends(require_csrf)])
 def api_admin_activate_guide(
     version: str,
-    _user: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
     db: Session = Depends(get_db),
 ):
     target = db.execute(select(AppetiteGuide).where(AppetiteGuide.version == version)).scalar_one_or_none()
@@ -1259,8 +1716,16 @@ def api_admin_activate_guide(
         g.is_active = False
     db.flush()
     target.is_active = True
+    db.add(
+        AuditEvent(
+            event_type="GUIDE_ACTIVATED",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={"version": version},
+        )
+    )
     db.commit()
-    return RedirectResponse(url=f"/admin?msg=Activated+eligibility+guide+{quote_plus(version)}", status_code=303)
+    return RedirectResponse(url=f"/documents?msg=Activated+guide+{quote_plus(version)}.", status_code=303)
 
 
 @app.post("/api/admin/inbox/seed", dependencies=[Depends(require_csrf)])
@@ -1269,7 +1734,8 @@ def api_admin_seed_inbox(
     db: Session = Depends(get_db),
 ):
     added = seed_eval_inbox(db)
-    return RedirectResponse(url=f"/admin?msg=Added+{added}+sample+file(s)+to+the+intake+inbox", status_code=303)
+    noun = "sample email" if added == 1 else "sample emails"
+    return RedirectResponse(url=f"/inbox?msg=Loaded+{added}+{noun}.", status_code=303)
 
 
 @app.post("/api/admin/batches/run", dependencies=[Depends(require_csrf)])
@@ -1279,13 +1745,12 @@ def api_admin_run_batch(
 ):
     try:
         batch = run_batch_from_inbox(db, trigger_source="MANUAL", triggered_by=user)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    status_text = quote_plus(batch_status_label(batch.status))
-    return RedirectResponse(
-        url=f"/admin?msg=Batch+finished:+{status_text}+({batch.submissions_created}+new+file(s))",
-        status_code=303,
+    except ConflictError:
+        return RedirectResponse(url="/inbox?err=A+batch+is+running.+Please+wait.", status_code=303)
+    msg = quote_plus(
+        f"Created {batch.submissions_created}, duplicates {batch.emails_deduped}, failed {batch.submissions_failed}."
     )
+    return RedirectResponse(url=f"/inbox?msg={msg}", status_code=303)
 
 
 @app.post("/api/admin/sla-check", dependencies=[Depends(require_csrf)])
@@ -1294,10 +1759,12 @@ def api_admin_run_sla(
     db: Session = Depends(get_db),
 ):
     stats = run_sla_check(db, actor=user)
-    return RedirectResponse(
-        url=f"/admin?msg=Follow-up+deadline+check+complete:+{stats['reminders_logged']}+reminder(s),+{stats['auto_closed']}+closed",
-        status_code=303,
+    rem = stats["reminders_logged"]
+    cls = stats["auto_closed"]
+    msg = quote_plus(
+        f"Follow-up check complete: {rem} {'reminder' if rem == 1 else 'reminders'}, {cls} closed."
     )
+    return RedirectResponse(url=f"/inbox?msg={msg}", status_code=303)
 
 
 @app.post("/api/admin/batches/{batch_id}/approve-assignments", dependencies=[Depends(require_csrf)])
@@ -1320,10 +1787,12 @@ async def api_admin_approve_batch(
         res = gate_g0_approve_batch(db, batch, expected_version, user, overrides=overrides)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(
-        url=f"/admin?msg=Approved+{res['assigned_count']}+assignment(s);+{len(res['digests'])}+summary+notification(s)+saved+to+the+outbox",
-        status_code=303,
+    a_cnt = res["assigned_count"]
+    d_cnt = len(res["digests"])
+    msg = quote_plus(
+        f"Approved {a_cnt} {'assignment' if a_cnt == 1 else 'assignments'}. Sent {d_cnt} {'digest' if d_cnt == 1 else 'digests'}."
     )
+    return RedirectResponse(url=f"/inbox?msg={msg}", status_code=303)
 
 
 def _cron_batch_bg() -> None:

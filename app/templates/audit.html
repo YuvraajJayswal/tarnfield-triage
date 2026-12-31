@@ -1,125 +1,221 @@
 {% extends "base.html" %}
-{% block title %}Audit &amp; Compliance — Tarnfield Underwriting{% endblock %}
+{% block title %}Audit log — Tarnfield Underwriting{% endblock %}
+{% block page_heading %}Audit log{% endblock %}
 {% block content %}
-<div class="card">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-    <h2 style="margin:0;">
-      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-        <polyline points="14 2 14 8 20 8"/>
-        <line x1="16" y1="13" x2="8" y2="13"/>
-        <line x1="16" y1="17" x2="8" y2="17"/>
-      </svg>
-      Audit &amp; Compliance Ledger
-      <span class="info-tip tip-right" tabindex="0" aria-label="About permanent audit ledger" data-tip="Every underwriting decision is stored permanently. The database blocks editing or deleting past records so compliance teams have a tamper-proof history.">?</span>
-    </h2>
-    <div style="display:flex; gap:8px;">
-      <a class="btn btn-secondary btn-sm" href="/api/audit/export.csv{% if sample_ids %}?ids={{ sample_ids }}{% endif %}">Export CSV</a>
-      <a class="btn btn-secondary btn-sm" href="/api/audit/export.json{% if sample_ids %}?ids={{ sample_ids }}{% endif %}">Export JSON</a>
-    </div>
+<div class="page-header">
+  <div>
+    <h1>Audit log</h1>
+    <p>Every decision, with who made it and which guide version was used. Read-only.</p>
   </div>
-  <p class="muted">Permanent, read-only history of every underwriting decision. Compliance reviewers can draw random samples and export records for inspection.</p>
+  <div class="page-header-actions">
+    <a class="btn btn-secondary btn-sm" href="/api/audit/export.csv{% if export_qs %}?{{ export_qs }}{% endif %}">Export CSV</a>
+    <a class="btn btn-secondary btn-sm" href="/api/audit/export.json{% if export_qs %}?{{ export_qs }}{% endif %}">Export JSON</a>
+  </div>
+</div>
 
-  <form method="get" action="/audit" style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:14px;">
-    <label style="margin:0; width:150px;">
-      <span class="label-row">
-        Sample Size
-        <span class="info-tip tip-right" tabindex="0" aria-label="About sample size" data-tip="How many random decisions to pull for a compliance spot-check (1 to 50).">?</span>
-      </span>
-      <input type="number" name="sample_size" min="1" max="50" value="{{ sample_size or 10 }}" />
+<div class="card card-flush">
+  <form class="filter-bar" method="get" action="/audit" data-no-loader>
+    <label>From date
+      <input type="date" name="date_from" value="{{ date_from }}" />
     </label>
-    <label style="margin:0; width:170px;">
-      <span class="label-row">
-        Optional Seed
-        <span class="info-tip" tabindex="0" aria-label="About reproducible seed" data-tip="Leave blank for a fresh random draw, or enter a number (like 42) so someone else can reproduce the exact same sample later.">?</span>
-      </span>
+    <label>To date
+      <input type="date" name="date_to" value="{{ date_to }}" />
+    </label>
+    <label>Decision
+      <select name="decision">
+        <option value="">All decisions</option>
+        <option value="QUOTE" {% if decision_filter == 'QUOTE' %}selected{% endif %}>Quoted</option>
+        <option value="DECLINE" {% if decision_filter == 'DECLINE' %}selected{% endif %}>Declined</option>
+        <option value="REFER" {% if decision_filter == 'REFER' %}selected{% endif %}>Referred</option>
+      </select>
+    </label>
+    <label>Eligibility
+      <select name="appetite">
+        <option value="">All results</option>
+        <option value="ELIGIBLE" {% if appetite_filter == 'ELIGIBLE' %}selected{% endif %}>Eligible</option>
+        <option value="REFER" {% if appetite_filter == 'REFER' %}selected{% endif %}>Needs senior review</option>
+        <option value="OUTSIDE_APPETITE" {% if appetite_filter == 'OUTSIDE_APPETITE' %}selected{% endif %}>Outside guidelines</option>
+      </select>
+    </label>
+    <label>Override
+      <select name="override">
+        <option value="">Any</option>
+        <option value="yes" {% if override_filter == 'yes' %}selected{% endif %}>Yes</option>
+        <option value="no" {% if override_filter == 'no' %}selected{% endif %}>No</option>
+      </select>
+    </label>
+    <label style="min-width:110px; max-width:120px;">Sample size
+      <input type="number" name="sample_size" min="1" max="{{ max_sample }}" value="{{ sample_size if sample_size is not none else '' }}" placeholder="All" />
+    </label>
+    <label style="min-width:180px;">Optional seed
       <input type="number" name="seed" value="{{ seed if seed is not none else '' }}" placeholder="Leave blank for random" />
     </label>
-    <button type="submit">Draw Random Sample</button>
-    <a class="btn btn-secondary" href="/audit">Show All</a>
+    <div style="display:flex; gap:6px; align-items:center;">
+      <button type="submit" class="btn-sm">Apply</button>
+      {% if not showing_all %}
+      <a class="btn btn-secondary btn-sm" href="/audit">Show all</a>
+      {% endif %}
+    </div>
   </form>
 
-  <table>
-    <thead>
-      <tr>
-        <th>Submission</th>
-        <th>Decision</th>
-        <th>Eligibility</th>
-        <th>Guide Version</th>
-        <th>Override?</th>
-        <th>Decided By</th>
-        <th>When</th>
-        <th>Evidence</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for r in records %}
-      <tr>
-        <td><a class="mono" href="/submissions/{{ r.submission_id }}">{{ r.submission_reference }}</a></td>
-        <td>
-          <span class="badge {% if r.decision == 'QUOTE' %}badge-ok{% elif r.decision == 'DECLINE' %}badge-bad{% else %}badge-warn{% endif %}">{{ r.decision|decision_label }}</span>
-          {% if r.decline_reason_code %}
-          <br /><span class="muted">{{ r.decline_reason_code|decline_label }}</span>
-          {% endif %}
-        </td>
-        <td>
-          <span class="badge {{ r.appetite_result|appetite_badge_class }}">{{ r.appetite_result|appetite_label }}</span>
-        </td>
-        <td>{{ r.appetite_guide_version }}</td>
-        <td>
-          {% if r.is_override %}
-          <span class="badge badge-warn">Yes</span>
-          {% if r.override_reason %}<div class="muted" style="margin-top:2px;">{{ r.override_reason }}</div>{% endif %}
-          {% else %}
-          <span class="muted">No</span>
-          {% endif %}
-        </td>
-        <td>
-          {{ r.decided_by_email }}<br />
-          <span class="muted">{{ r.decided_by_role|role_label }}</span>
-        </td>
-        <td style="white-space:nowrap;">{{ r.decided_at|fmt_datetime }}</td>
-        <td>
-          <details>
-            <summary style="cursor:pointer; font-weight:600; color:var(--primary);">View Evidence</summary>
-            <div style="font-size:12px; max-width:340px; margin-top:6px; background:#f8fafc; border:1px solid #e6ebf1; border-radius:6px; padding:8px;">
-              <div><strong>Decision Note:</strong> {{ r.decision_note }}</div>
-              {% if r.source_files_snapshot_json %}
-              <div style="margin-top:6px;">
-                <strong>Files Checked:</strong>
-                <ul style="margin:3px 0 0 16px; padding:0;">
-                  {% for f in r.source_files_snapshot_json %}
-                  <li>{{ f.filename if f is mapping else f }}{% if f is mapping and f.sha256 %} <span class="muted mono" title="{{ f.sha256 }}">({{ f.sha256[:10] }}&hellip;)</span>{% endif %}</li>
-                  {% endfor %}
-                </ul>
-              </div>
-              {% endif %}
-              {% if r.agent_versions_json %}
-              <div style="margin-top:6px;">
-                <strong>AI / Guide Versions:</strong>
-                <div class="muted">
-                  {% if r.agent_versions_json is mapping %}
-                    {% for k, v in r.agent_versions_json.items() %}
-                    <div>{{ k|replace('_', ' ')|title }}: {{ v|model_label }}</div>
-                    {% endfor %}
-                  {% else %}
-                    {{ r.agent_versions_json }}
-                  {% endif %}
-                </div>
-              </div>
-              {% endif %}
-              <details style="margin-top:6px;">
-                <summary class="muted" style="cursor:pointer;">Technical details (JSON)</summary>
-                <pre class="mono" style="font-size:11px; overflow:auto; max-height:140px; margin:4px 0 0;">{{ {'files': r.source_files_snapshot_json, 'models': r.agent_versions_json}|pretty_json }}</pre>
-              </details>
+  <div style="padding:10px 20px; border-bottom:1px solid var(--border); font-size:12.5px; color:var(--muted);">
+    Showing <strong>{{ records|length }}</strong> of <strong>{{ total_records }}</strong> {{ 'record' if total_records == 1 else 'records' }}.
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Submission</th>
+          <th>Decision</th>
+          <th>Eligibility</th>
+          <th>Guide version</th>
+          <th>Override</th>
+          <th>Decided by</th>
+          <th>Decided</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in records %}
+        {% set decider = users_by_email.get(r.decided_by_email) %}
+        <tr>
+          <td class="nowrap"><a class="mono" href="/submissions/{{ r.submission_id }}">{{ r.submission_reference }}</a></td>
+          <td>
+            <span class="pill {{ r.decision|decision_badge_class }}">{{ r.decision|decision_label }}</span>
+            {% if r.decline_reason_code %}
+            <div class="muted text-xs" style="margin-top:2px;">{{ r.decline_reason_code|decline_label }}</div>
+            {% endif %}
+          </td>
+          <td><span class="pill {{ r.appetite_result|appetite_badge_class }}">{{ r.appetite_result|appetite_label }}</span></td>
+          <td class="mono">{{ r.appetite_guide_version }}</td>
+          <td>
+            {% if r.is_override %}
+            <span class="pill pill-amber">Yes</span>
+            {% else %}
+            <span class="muted">No</span>
+            {% endif %}
+          </td>
+          <td title="{{ r.decided_by_email }}">
+            <strong>{{ decider.full_name if decider else r.decided_by_email }}</strong>
+            <div class="muted text-xs">{{ r.decided_by_role|role_label }}</div>
+          </td>
+          <td class="nowrap muted"><span data-utc-time="{{ r.decided_at|utc_iso }}">{{ r.decided_at|fmt_datetime }}</span></td>
+          <td style="text-align:right;">
+            <button type="button" class="btn-secondary btn-sm" onclick="window.openDrawer('ev-{{ r.id }}')">View evidence</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8">
+            <div class="empty-state">
+              <p>No audit records match your current filters.</p>
+              {% if not showing_all %}<a class="btn btn-secondary btn-sm" href="/audit">Show all</a>{% endif %}
             </div>
-          </details>
-        </td>
-      </tr>
-      {% else %}
-      <tr><td colspan="8" class="muted">No decisions have been recorded yet.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
+
+{# Side panel evidence drawers (read-only; zero decision buttons) #}
+{% for r in records %}
+{% set decider = users_by_email.get(r.decided_by_email) %}
+<aside id="ev-{{ r.id }}" class="drawer" aria-label="Decision evidence">
+  <div class="drawer-header">
+    <h3>Evidence &mdash; {{ r.submission_reference }}</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close-drawer>Close</button>
+  </div>
+  <div class="drawer-body">
+    <div class="kv-grid" style="margin-bottom:16px;">
+      <div>
+        <div class="kv-label">Decision</div>
+        <div class="kv-val"><span class="pill {{ r.decision|decision_badge_class }}">{{ r.decision|decision_label }}</span></div>
+      </div>
+      <div>
+        <div class="kv-label">Eligibility</div>
+        <div class="kv-val"><span class="pill {{ r.appetite_result|appetite_badge_class }}">{{ r.appetite_result|appetite_label }}</span></div>
+      </div>
+      <div>
+        <div class="kv-label">Appetite guide</div>
+        <div class="kv-val mono">{{ r.appetite_guide_version }}</div>
+      </div>
+      <div>
+        <div class="kv-label">Decided by</div>
+        <div class="kv-val">{{ decider.full_name if decider else r.decided_by_email }}</div>
+        <div class="muted text-xs">{{ r.decided_by_role|role_label }}</div>
+      </div>
+    </div>
+
+    <div style="margin-bottom:16px;">
+      <div class="kv-label" style="margin-bottom:4px;">Decision note</div>
+      <div style="background:var(--surface-alt); border:1px solid var(--border); padding:10px 12px; border-radius:7px; font-size:13px;">{{ r.decision_note }}</div>
+      {% if r.is_override and r.override_reason %}
+      <div class="alert alert-warn" style="margin-top:8px; margin-bottom:0;"><strong>Override reason:</strong> {{ r.override_reason }}</div>
+      {% endif %}
+    </div>
+
+    {% if r.extracted_values_snapshot_json is mapping %}
+    <div style="margin-bottom:16px;">
+      <div style="font-size:13.5px; font-weight:600; margin-bottom:8px;">Extracted fields</div>
+      <div class="table-wrap" style="border:1px solid var(--border); border-radius:8px;">
+        <table>
+          <thead><tr><th>Field</th><th>Value</th></tr></thead>
+          <tbody>
+            {% for k, v in r.extracted_values_snapshot_json.items() %}
+            {% if v is not mapping and v is not iterable or v is string %}
+            <tr>
+              <td>{{ k|field_label }}</td>
+              <td>
+                {% if k == 'canonical_business_class' %}{{ v|class_label }}
+                {% elif k == 'total_insured_value_usd' and v is not none %}{{ v|fmt_currency(2) }}
+                {% else %}{{ v if v is not none else '—' }}{% endif %}
+              </td>
+            </tr>
+            {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if r.appetite_rules_snapshot_json %}
+    <div style="margin-bottom:16px;">
+      <div style="font-size:13.5px; font-weight:600; margin-bottom:8px;">Rule results</div>
+      <div class="table-wrap" style="border:1px solid var(--border); border-radius:8px;">
+        <table>
+          <thead><tr><th>Rule</th><th>Outcome</th></tr></thead>
+          <tbody>
+            {% for rr in r.appetite_rules_snapshot_json %}
+            <tr>
+              <td>
+                <strong>{{ rr.rule_id|rule_label }}</strong>
+                <div class="muted text-xs">{{ rr.rule_text|humanize_text }}</div>
+                {% if rr.citation %}<div class="muted text-xs">&ldquo;{{ rr.citation }}&rdquo;</div>{% endif %}
+              </td>
+              <td><span class="pill {{ rr.outcome|appetite_badge_class }}">{{ rr.outcome|appetite_label }}</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if r.source_files_snapshot_json %}
+    <div style="margin-bottom:16px;">
+      <div style="font-size:13.5px; font-weight:600; margin-bottom:6px;">Files checked</div>
+      <ul style="margin:0; padding-left:18px; font-size:13px; color:var(--text-secondary);">
+        {% for f in r.source_files_snapshot_json %}
+        <li>{{ f.filename if f is mapping else f }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+</aside>
+{% endfor %}
 {% endblock %}

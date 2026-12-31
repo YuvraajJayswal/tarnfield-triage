@@ -1,216 +1,235 @@
 {% extends "base.html" %}
 {% block title %}Dashboard — Tarnfield Underwriting{% endblock %}
+{% block page_heading %}Dashboard{% endblock %}
 {% block content %}
-<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+<div class="page-header">
   <div>
-    <h1 style="margin:0; font-size:20px;">Underwriting Triage Dashboard</h1>
-    <div class="muted">Track incoming submissions, check team workload, and monitor broker follow-up deadlines.</div>
+    <h1>Dashboard</h1>
+    <p>Track submissions, monitor team workload, and manage open broker follow-ups.</p>
   </div>
   {% if user.role != 'COMPLIANCE' %}
-  <a class="btn" href="/submissions/new">
-    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <line x1="12" y1="5" x2="12" y2="19"/>
-      <line x1="5" y1="12" x2="19" y2="12"/>
-    </svg>
-    New Submission
-  </a>
+  <div class="page-header-actions">
+    <a class="btn" href="/submissions/new">
+      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      New submission
+    </a>
+  </div>
   {% endif %}
 </div>
 
 <div class="grid-4">
-  <div class="kpi">
-    <div class="label">
-      Awaiting Assignment
-      <span class="info-tip tip-right" tabindex="0" aria-label="About Awaiting Assignment" data-tip="Files that have finished their initial read and need a manager or assistant to confirm which underwriter owns them.">?</span>
-    </div>
-    <div class="value">{{ stage_counts.get('ASSIGNMENT_PENDING', 0) }}</div>
-    <div class="sub">Step 1 &middot; Owner check</div>
-  </div>
-  <div class="kpi">
-    <div class="label">
-      Verify Extracted Data
-      <span class="info-tip" tabindex="0" aria-label="About Verify Extracted Data" data-tip="Files waiting for a human to check the AI-extracted details against source quotes and resolve any conflicting figures.">?</span>
-    </div>
-    <div class="value">{{ stage_counts.get('EXTRACTION_REVIEW', 0) }}</div>
-    <div class="sub">Step 2 &middot; Data &amp; conflicts</div>
-  </div>
-  <div class="kpi">
-    <div class="label">
-      Ready for Decision
-      <span class="info-tip" tabindex="0" aria-label="About Ready for Decision" data-tip="Verified submissions where an authorized underwriter can Quote, Decline, Refer, or request missing broker details.">?</span>
-    </div>
-    <div class="value">{{ stage_counts.get('READY_FOR_DECISION', 0) }}</div>
-    <div class="sub">Step 5 &middot; Underwriter action</div>
-  </div>
-  <div class="kpi">
-    <div class="label">
-      Waiting on Broker
-      <span class="info-tip tip-left" tabindex="0" aria-label="About Waiting on Broker" data-tip="Files where a simulated follow-up request was logged. Reminder triggers on working day 5; auto-close triggers on working day 10.">?</span>
-    </div>
-    <div class="value">{{ stage_counts.get('WAITING_ON_BROKER', 0) }}</div>
-    <div class="sub">10-working-day follow-up window</div>
-  </div>
+  <a class="kpi-tile {% if status_filter == 'ASSIGNMENT_PENDING' %}active{% endif %}" href="/dashboard?status={% if status_filter == 'ASSIGNMENT_PENDING' %}{% else %}ASSIGNMENT_PENDING{% endif %}#submissions-table">
+    <div class="kpi-label">Awaiting assignment</div>
+    <div class="kpi-value">{{ stage_counts.get('ASSIGNMENT_PENDING', 0) }}</div>
+    <div class="kpi-desc">Submissions not yet given to an underwriter.</div>
+  </a>
+  <a class="kpi-tile {% if status_filter == 'EXTRACTION_REVIEW' %}active{% endif %}" href="/dashboard?status={% if status_filter == 'EXTRACTION_REVIEW' %}{% else %}EXTRACTION_REVIEW{% endif %}#submissions-table">
+    <div class="kpi-label">Verify data</div>
+    <div class="kpi-value">{{ stage_counts.get('EXTRACTION_REVIEW', 0) }}</div>
+    <div class="kpi-desc">Files with extracted data to check.</div>
+  </a>
+  <a class="kpi-tile {% if status_filter == 'READY_FOR_DECISION' %}active{% endif %}" href="/dashboard?status={% if status_filter == 'READY_FOR_DECISION' %}{% else %}READY_FOR_DECISION{% endif %}#submissions-table">
+    <div class="kpi-label">Ready for decision</div>
+    <div class="kpi-value">{{ stage_counts.get('READY_FOR_DECISION', 0) }}</div>
+    <div class="kpi-desc">Files waiting for an underwriter&rsquo;s decision.</div>
+  </a>
+  <a class="kpi-tile {% if status_filter == 'WAITING_ON_BROKER' %}active{% endif %}" href="/dashboard?status={% if status_filter == 'WAITING_ON_BROKER' %}{% else %}WAITING_ON_BROKER{% endif %}#submissions-table">
+    <div class="kpi-label">Waiting on broker</div>
+    <div class="kpi-value">{{ stage_counts.get('WAITING_ON_BROKER', 0) }}</div>
+    <div class="kpi-desc">Open broker requests, 10-working-day window.</div>
+  </a>
 </div>
 
 <div class="grid-2">
-  <div class="card">
-    <h3>
-      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
-        <circle cx="9" cy="7" r="4"/>
-      </svg>
-      Underwriter Workload
-      <span class="info-tip" tabindex="0" aria-label="About workload cap" data-tip="Automatic round-robin assignment skips any underwriter who already has {{ open_file_cap }} active open files. Files can still be manually assigned when needed.">?</span>
-    </h3>
-    <table>
-      <thead><tr><th>Underwriter</th><th>Role</th><th>Active Files</th></tr></thead>
-      <tbody>
-        {% for name, role, cnt in open_by_uw %}
-        <tr>
-          <td><strong>{{ name }}</strong></td>
-          <td>
-            <span class="badge">{{ role|role_label }}</span>
-            <span class="info-tip" tabindex="0" aria-label="About {{ role|role_label }}" data-tip="{{ role|role_help }}">?</span>
-          </td>
-          <td>
-            <span class="badge {% if cnt >= open_file_cap %}badge-bad{% elif cnt > 0 %}badge-warn{% else %}badge-ok{% endif %}">{{ cnt }} of {{ open_file_cap }} active</span>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h3>
-      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="10"/>
-        <polyline points="12 6 12 12 16 14"/>
-      </svg>
-      Average Time in Each Stage
-      <span class="info-tip tip-left" tabindex="0" aria-label="About stage timing" data-tip="Average minutes completed submissions spent in each stage before moving forward.">?</span>
-    </h3>
-    <table>
-      <thead><tr><th>Stage</th><th>Avg Minutes</th></tr></thead>
-      <tbody>
-        {% for st, mins in avg_stage_minutes.items() %}
-        <tr>
-          <td>
-            <span class="badge {{ st|status_badge_class }}">{{ st|status_label }}</span>
-          </td>
-          <td><strong>{{ mins }}</strong> min</td>
-        </tr>
-        {% else %}
-        <tr><td colspan="2" class="muted">No completed stage transitions recorded yet.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<div class="card">
-  <h3>
-    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-      <line x1="16" y1="2" x2="16" y2="6"/>
-      <line x1="8" y1="2" x2="8" y2="6"/>
-      <line x1="3" y1="10" x2="21" y2="10"/>
-    </svg>
-    Broker Follow-Up Tracker
-    <span class="info-tip" tabindex="0" aria-label="About broker follow-up deadlines" data-tip="Counts US business days only (weekends and US federal holidays are excluded). A reminder is logged on day 5 and the file closes automatically on day 10 if unanswered.">?</span>
-  </h3>
-  <table>
-    <thead><tr><th>Submission</th><th>Business Name</th><th>Working Days Waiting</th><th>Follow-Up Status</th></tr></thead>
-    <tbody>
-      {% for r in waiting_rows %}
-      <tr>
-        <td><a class="mono" href="/submissions/{{ r.sub.id }}">{{ r.sub.reference_code }}</a></td>
-        <td>{{ r.insured_name or 'Unnamed submission' }}</td>
-        <td>{{ r.elapsed_wd if r.elapsed_wd is not none else 0 }} day(s)</td>
-        <td>
-          {% if (r.elapsed_wd or 0) >= 10 %}
-          <span class="badge badge-bad">Day 10+ — Close due</span>
-          <span class="info-tip tip-left" tabindex="0" aria-label="Day 10 close due" data-tip="10 or more US working days have passed without a reply. Run the deadline check from Operations to auto-close.">?</span>
-          {% elif (r.elapsed_wd or 0) >= 5 %}
-          <span class="badge badge-warn">Day 5+ — Reminder due</span>
-          <span class="info-tip tip-left" tabindex="0" aria-label="Day 5 reminder due" data-tip="Halfway through the 10-working-day follow-up window. A simulated broker reminder will be logged.">?</span>
+  <div class="card card-flush">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Underwriter workload</h2>
+        <p class="card-subtitle">Active open files against the {{ open_file_cap }}-file rotation cap.</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Underwriter</th>
+            <th>Authority</th>
+            <th>Open files</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for name, role, cnt in open_by_uw %}
+          {% set pct = ((cnt / open_file_cap) * 100)|round(0)|int if open_file_cap else 0 %}
+          {% if pct > 100 %}{% set pct = 100 %}{% endif %}
+          <tr>
+            <td>
+              <strong>{{ name }}</strong>
+              <div class="muted text-xs">{{ role|role_label }}</div>
+            </td>
+            <td class="nowrap">{{ role|authority_limit_label }}</td>
+            <td>
+              <div class="meter-wrap">
+                <div class="meter" role="progressbar" aria-valuenow="{{ cnt }}" aria-valuemin="0" aria-valuemax="{{ open_file_cap }}">
+                  <div class="meter-fill {% if cnt >= open_file_cap %}at-cap{% endif %}" style="width:{{ pct }}%;"></div>
+                </div>
+                <span class="nowrap {% if cnt >= open_file_cap %}pill pill-amber{% else %}text-sm muted{% endif %}">{{ cnt }} of {{ open_file_cap }}</span>
+              </div>
+            </td>
+          </tr>
           {% else %}
-          <span class="badge badge-info">Within follow-up window</span>
-          {% endif %}
-        </td>
-      </tr>
-      {% else %}
-      <tr><td colspan="4" class="muted">No submissions are currently waiting on a broker reply.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+          <tr><td colspan="3"><div class="empty-state"><p>No underwriters are configured yet.</p></div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card card-flush">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Broker follow-ups</h2>
+        <p class="card-subtitle">Counts US working days (10-day window).</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Submission</th>
+            <th>Business name</th>
+            <th>Days left</th>
+            <th>Next action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in waiting_rows %}
+          {% set elapsed = r.elapsed_wd or 0 %}
+          {% set days_left = (10 - elapsed) if (10 - elapsed) > 0 else 0 %}
+          <tr class="clickable-row" data-href="/submissions/{{ r.sub.id }}">
+            <td class="nowrap"><a class="mono" href="/submissions/{{ r.sub.id }}">{{ r.sub.reference_code }}</a></td>
+            <td>{{ r.insured_name or 'Unnamed submission' }}</td>
+            <td class="nowrap">
+              {% if days_left == 0 %}
+              <span class="pill pill-red">0 of 10 left</span>
+              {% elif days_left <= 5 %}
+              <span class="pill pill-amber">{{ days_left }} of 10 left</span>
+              {% else %}
+              <span>{{ days_left }} of 10 left</span>
+              {% endif %}
+            </td>
+            <td class="nowrap">
+              {% if elapsed >= 10 %}
+              <span class="pill pill-amber">Close due</span>
+              {% elif elapsed >= 5 %}
+              <span class="pill pill-amber">Reminder due</span>
+              {% else %}
+              <span class="pill pill-gray">Awaiting reply</span>
+              {% endif %}
+              <span class="muted text-xs" style="display:block; margin-top:2px;">Logged only</span>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="4">
+              <div class="empty-state">
+                <p>No submissions are currently waiting on a broker reply.</p>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
 </div>
 
-<div class="card">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-    <h3 style="margin:0;">
-      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <line x1="8" y1="6" x2="21" y2="6"/>
-        <line x1="8" y1="12" x2="21" y2="12"/>
-        <line x1="8" y1="18" x2="21" y2="18"/>
-        <line x1="3" y1="6" x2="3.01" y2="6"/>
-        <line x1="3" y1="12" x2="3.01" y2="12"/>
-        <line x1="3" y1="18" x2="3.01" y2="18"/>
-      </svg>
-      All Submissions
-    </h3>
-    <form method="get" action="/dashboard" style="display:flex; gap:8px; align-items:center;">
-      <select name="status" aria-label="Filter by status" style="width:auto; margin:0;">
+<div id="submissions-table" class="card card-flush">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">All submissions</h2>
+      <p class="card-subtitle">{{ pluralize(queue_total, 'submission') }} matching your filters.</p>
+    </div>
+    <form method="get" action="/dashboard#submissions-table" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;" data-no-loader>
+      <input type="search" name="q" value="{{ search_q }}" placeholder="Search reference or business…" aria-label="Search reference or business name" style="width:220px; margin:0; padding:7px 10px;" />
+      <select name="status" aria-label="Filter by stage" style="width:auto; margin:0; padding:7px 10px;" onchange="this.form.submit()">
         <option value="">All stages</option>
         {% for s in all_statuses %}
         <option value="{{ s }}" {% if s == status_filter %}selected{% endif %}>{{ s|status_label }}</option>
         {% endfor %}
       </select>
-      <button class="btn-secondary btn-sm" type="submit">Filter</button>
     </form>
   </div>
-  <table>
-    <thead>
-      <tr>
-        <th>Reference</th>
-        <th>Business Name</th>
-        <th>
-          <span class="label-row">
-            Insured Value
-            <span class="info-tip" tabindex="0" aria-label="About Total Insured Value" data-tip="Combined Total Insured Value (TIV) of buildings, contents, and business interruption. Drives which underwriter authority tier is needed.">?</span>
-          </span>
-        </th>
-        <th>Eligibility</th>
-        <th>Current Stage</th>
-        <th>Assigned To</th>
-        <th>Source</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for r in queue_rows %}
-      <tr>
-        <td><a class="mono" href="/submissions/{{ r.sub.id }}">{{ r.sub.reference_code }}</a></td>
-        <td>{{ r.insured_name or '—' }}</td>
-        <td>{{ r.tiv|fmt_currency if r.tiv is not none else '—' }}</td>
-        <td>
-          {% if r.appetite %}
-          <span class="badge {{ r.appetite|appetite_badge_class }}">{{ r.appetite|appetite_label }}</span>
-          <span class="info-tip" tabindex="0" aria-label="About {{ r.appetite|appetite_label }}" data-tip="{{ r.appetite|appetite_help }}">?</span>
-          {% else %}
-          <span class="muted">Pending</span>
-          {% endif %}
-        </td>
-        <td>
-          <span class="badge {{ r.sub.status|status_badge_class }}">{{ r.sub.status|status_label }}</span>
-          <span class="info-tip" tabindex="0" aria-label="About {{ r.sub.status|status_label }}" data-tip="{{ r.sub.status|status_help }}">?</span>
-        </td>
-        <td>{{ r.assignee.full_name if r.assignee else 'Unassigned' }}</td>
-        <td class="muted">{{ r.sub.source|source_label }}</td>
-      </tr>
-      {% else %}
-      <tr><td colspan="7" class="muted">No submissions yet. Upload a new submission or run the demo batch from Operations.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Reference</th>
+          <th>Business name</th>
+          <th class="th-num">Insured value</th>
+          <th>Eligibility</th>
+          <th>Stage</th>
+          <th>Assigned to</th>
+          <th>Source</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in queue_rows %}
+        <tr class="clickable-row" data-href="/submissions/{{ r.sub.id }}">
+          <td class="nowrap"><a class="mono" href="/submissions/{{ r.sub.id }}">{{ r.sub.reference_code }}</a></td>
+          <td><strong>{{ r.insured_name or '—' }}</strong></td>
+          <td class="td-num nowrap">{{ r.tiv|fmt_currency if r.tiv is not none else '—' }}</td>
+          <td>
+            {% if r.appetite %}
+            <span class="pill {{ r.appetite|appetite_badge_class }}">{{ r.appetite|appetite_label }}</span>
+            {% else %}
+            <span class="muted">Pending</span>
+            {% endif %}
+          </td>
+          <td>
+            <span class="pill {{ r.sub.status|status_badge_class }}">{{ r.sub.status|status_label }}</span>
+          </td>
+          <td class="nowrap">
+            {% if r.assignee %}
+            {{ r.assignee.full_name }}
+            <div class="muted text-xs">{{ r.assignee.role|role_label }}</div>
+            {% else %}
+            <span class="muted">Unassigned</span>
+            {% endif %}
+          </td>
+          <td class="nowrap muted">{{ r.sub.source|source_label }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="7">
+            <div class="empty-state">
+              <p>No submissions match your current view.</p>
+              {% if status_filter or search_q %}
+              <a class="btn btn-secondary btn-sm" href="/dashboard">Clear filters</a>
+              {% elif user.role != 'COMPLIANCE' %}
+              <a class="btn btn-sm" href="/submissions/new">Upload documents</a>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if queue_total > 0 %}
+  <div class="table-footer">
+    <span>Showing {{ queue_start }}–{{ queue_end }} of {{ queue_total }}</span>
+    {% if total_pages > 1 %}
+    <div class="pagination">
+      {% if page > 1 %}
+      <a class="btn btn-secondary btn-sm" href="/dashboard?page={{ page - 1 }}{% if status_filter %}&status={{ status_filter }}{% endif %}{% if search_q %}&q={{ search_q|urlencode }}{% endif %}#submissions-table">Previous</a>
+      {% endif %}
+      <span class="text-xs muted" style="padding:0 6px;">Page {{ page }} of {{ total_pages }}</span>
+      {% if page < total_pages %}
+      <a class="btn btn-secondary btn-sm" href="/dashboard?page={{ page + 1 }}{% if status_filter %}&status={{ status_filter }}{% endif %}{% if search_q %}&q={{ search_q|urlencode }}{% endif %}#submissions-table">Next</a>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}Team — Tarnfield Underwriting{% endblock %}
+{% block page_heading %}Team{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Team</h1>
+    <p>Who can receive submissions, what they can decide, and who is in the rotation.</p>
+  </div>
+  <div class="page-header-actions">
+    <button type="button" onclick="window.openDrawer('add-person-drawer')">
+      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Add person
+    </button>
+  </div>
+</div>
+
+<div class="card" style="padding:16px 20px;">
+  <div style="font-size:13px; font-weight:600; margin-bottom:8px;">Roles legend</div>
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:6px 18px; font-size:13px; color:var(--text-secondary);">
+    {% for r in all_roles %}
+    <div><strong style="color:var(--text);">{{ r|role_label }}:</strong> {{ r|role_desc }}</div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="summary-strip">
+  <span>Rotation pool: <strong>{{ pluralize(pool_count, 'person', 'people') }}</strong></span>
+  <span>Up to $10M: <strong>{{ tier_counts.UNDERWRITER }}</strong></span>
+  <span>Up to $50M: <strong>{{ tier_counts.SENIOR_UNDERWRITER }}</strong></span>
+  <span>Above $50M: <strong>{{ tier_counts.CUO }}</strong></span>
+</div>
+
+<div class="card card-flush">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Email</th>
+          <th>Role</th>
+          <th>Authority</th>
+          <th>In rotation</th>
+          <th>Status</th>
+          <th>Open files</th>
+          <th>Last assigned</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in team_rows %}
+        {% set u = row.user %}
+        <tr>
+          <td><strong>{{ u.full_name }}</strong></td>
+          <td class="muted">{{ u.email }}</td>
+          <td class="nowrap">{{ u.role|role_label }}</td>
+          <td class="nowrap">{{ u.role|authority_limit_label }}</td>
+          <td>
+            {% if u.in_round_robin_pool %}
+            <span class="pill pill-blue">Yes</span>
+            {% else %}
+            <span class="muted">No</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if u.is_active %}
+            <span class="pill pill-green">Active</span>
+            {% else %}
+            <span class="pill pill-gray">Inactive</span>
+            {% endif %}
+          </td>
+          <td class="nowrap">
+            {% if u.role in ['UNDERWRITER', 'SENIOR_UNDERWRITER', 'CUO'] %}
+            <span class="{% if row.open_count >= open_file_cap %}pill pill-amber{% endif %}">{{ row.open_count }} of {{ open_file_cap }}</span>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td class="nowrap muted">
+            {% if u.last_assigned_at %}
+            <span data-utc-time="{{ u.last_assigned_at|utc_iso }}">{{ u.last_assigned_at|fmt_datetime }}</span>
+            {% else %}
+            Never
+            {% endif %}
+          </td>
+          <td style="text-align:right;">
+            <button type="button" class="btn-secondary btn-sm"
+              data-id="{{ u.id }}"
+              data-name="{{ u.full_name }}"
+              data-email="{{ u.email }}"
+              data-role="{{ u.role }}"
+              data-active="{{ 'true' if u.is_active else 'false' }}"
+              data-pool="{{ 'true' if u.in_round_robin_pool else 'false' }}"
+              onclick="openEditMember(this)">Edit</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9"><div class="empty-state"><p>No team members found.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{# Edit Team Member Side Drawer #}
+<aside id="edit-person-drawer" class="drawer" aria-label="Edit team member">
+  <div class="drawer-header">
+    <h3>Edit team member</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close-drawer>Close</button>
+  </div>
+  <form id="edit-person-form" method="post" action="" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+    <div class="drawer-body">
+      <label for="edit-full-name">Name
+        <input id="edit-full-name" type="text" name="full_name" required />
+      </label>
+      <label>Email
+        <input id="edit-email" type="email" disabled />
+      </label>
+      <label for="edit-role">Role
+        <select id="edit-role" name="role">
+          {% for r in all_roles %}
+          <option value="{{ r }}">{{ r|role_label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="check-row">
+        <input id="edit-pool" type="checkbox" name="in_round_robin_pool" value="true" />
+        <span>Include in rotation pool</span>
+      </label>
+      <label class="check-row">
+        <input id="edit-active" type="checkbox" name="is_active" value="true" />
+        <span>Active account</span>
+      </label>
+      <p class="field-hint">The last active Operations Admin and last active Chief Underwriting Officer cannot be deactivated or downgraded.</p>
+    </div>
+    <div class="drawer-footer">
+      <button type="button" class="btn-secondary" data-close-drawer>Cancel</button>
+      <button type="submit">Save changes</button>
+    </div>
+  </form>
+</aside>
+
+{# Add Person Side Drawer #}
+<aside id="add-person-drawer" class="drawer" aria-label="Add person">
+  <div class="drawer-header">
+    <h3>Add person</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close-drawer>Close</button>
+  </div>
+  <form method="post" action="/api/team/add" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+    <div class="drawer-body">
+      <label for="add-name">Full name <span class="req">*</span>
+        <input id="add-name" type="text" name="full_name" required placeholder="e.g. Morgan Patel" />
+      </label>
+      <label for="add-email">Work email <span class="req">*</span>
+        <input id="add-email" type="email" name="email" required placeholder="name@tarnfield.example" />
+        <span class="field-hint">Sign-in access is managed through your identity provider; no password is set here.</span>
+      </label>
+      <label for="add-role">Role <span class="req">*</span>
+        <select id="add-role" name="role">
+          {% for r in all_roles %}
+          <option value="{{ r }}">{{ r|role_label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" name="in_round_robin_pool" value="true" />
+        <span>Include in rotation pool</span>
+      </label>
+    </div>
+    <div class="drawer-footer">
+      <button type="button" class="btn-secondary" data-close-drawer>Cancel</button>
+      <button type="submit">Add person</button>
+    </div>
+  </form>
+</aside>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function openEditMember(btn) {
+    const form = document.getElementById("edit-person-form");
+    form.action = "/api/admin/users/" + btn.getAttribute("data-id");
+    document.getElementById("edit-full-name").value = btn.getAttribute("data-name") || "";
+    document.getElementById("edit-email").value = btn.getAttribute("data-email") || "";
+    document.getElementById("edit-role").value = btn.getAttribute("data-role") || "UNDERWRITER";
+    document.getElementById("edit-active").checked = btn.getAttribute("data-active") === "true";
+    document.getElementById("edit-pool").checked = btn.getAttribute("data-pool") === "true";
+    window.openDrawer("edit-person-drawer");
+  }
+</script>
+{% endblock %}
