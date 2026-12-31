@@ -17,8 +17,12 @@ from app.domain.constants import NotificationKind
 from app.models import AppUser, Notification, OutboxEntry
 
 
+def _plural_sub(count: int) -> str:
+    return f"{count} new submission" if count == 1 else f"{count} new submissions"
+
+
 def render_notification_template(kind: NotificationKind, context: dict[str, Any]) -> tuple[str, str, str]:
-    """Return (title, body, link) using one canonical template per v1 kind."""
+    """Return (title, body, link) using one canonical template per notification kind."""
     if kind == NotificationKind.BATCH_DIGEST:
         count = int(context.get("count", 0))
         batch_date = context.get("batch_date", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
@@ -27,27 +31,30 @@ def render_notification_template(kind: NotificationKind, context: dict[str, Any]
         lines = [
             f"Hi {recipient_name},",
             "",
-            f"You have {count} new submission(s) assigned from batch {batch_date}:",
+            f"You have {_plural_sub(count)} assigned from the {batch_date} intake batch:",
             "",
         ]
         for item in items:
+            missing_count = int(item.get("missing_count", 0) or 0)
+            missing_text = "No missing fields" if missing_count == 0 else (
+                "1 missing field" if missing_count == 1 else f"{missing_count} missing fields"
+            )
             lines.append(
                 f"- {item.get('reference_code')} | {item.get('insured_name') or 'Unnamed'} "
-                f"| TIV: {item.get('tiv') or 'N/A'} | Appetite: {item.get('appetite_result') or 'PENDING'} "
-                f"| Missing: {item.get('missing_count', 0)}"
+                f"| Insured value: {item.get('tiv') or 'N/A'} | Eligibility: {item.get('appetite_result') or 'Pending'} "
+                f"| {missing_text}"
             )
-        lines.extend(["", "Open the dashboard to review and approve Gates G1-G5.", "", "[Simulated / outbox-only — fictional Tarnfield workbench]"])
-        title = f"[Tarnfield Underwriting] {count} New Submission(s) Assigned - Batch {batch_date}"
-        link = f"/dashboard"
-        return title, "\n".join(lines), link
+        lines.extend(["", "Open your queue to review these submissions."])
+        title = f"{_plural_sub(count)} assigned"
+        return title, "\n".join(lines), "/dashboard"
 
     if kind == NotificationKind.FILE_ASSIGNED:
         ref = context.get("reference_code", "Submission")
         sub_id = context.get("submission_id", "")
-        title = f"File assigned: {ref}"
+        title = f"Assigned: {ref}"
         body = (
             f"Submission {ref} ({context.get('insured_name') or 'Unnamed'}) has been assigned to you "
-            f"for review.\n\n[Simulated / outbox-only]"
+            f"for review."
         )
         return title, body, f"/submissions/{sub_id}" if sub_id else "/dashboard"
 
@@ -55,18 +62,18 @@ def render_notification_template(kind: NotificationKind, context: dict[str, Any]
         ref = context.get("reference_code", "Submission")
         sub_id = context.get("submission_id", "")
         reason = context.get("reason", "Escalated for higher authority review")
-        title = f"File escalated/returned: {ref}"
-        body = f"Submission {ref} has been escalated or returned to you.\nReason: {reason}\n\n[Simulated / outbox-only]"
+        title = f"Escalated: {ref}"
+        body = f"Submission {ref} has been escalated or returned to you.\nReason: {reason}"
         return title, body, f"/submissions/{sub_id}" if sub_id else "/dashboard"
 
     if kind == NotificationKind.BROKER_REMINDER:
         ref = context.get("reference_code", "Submission")
         sub_id = context.get("submission_id", "")
         days = context.get("working_days", 5)
-        title = f"Day-{days} broker reminder logged: {ref}"
+        title = f"Broker follow-up due ({days} days): {ref}"
         body = (
             f"No broker reply received after {days} US working days for {ref}. "
-            f"A simulated reminder was logged in broker_communications.\n\n[Simulated / outbox-only]"
+            f"A follow-up reminder was logged (not sent to broker)."
         )
         return title, body, f"/submissions/{sub_id}" if sub_id else "/dashboard"
 
@@ -74,11 +81,10 @@ def render_notification_template(kind: NotificationKind, context: dict[str, Any]
         ref = context.get("reference_code", "Submission")
         sub_id = context.get("submission_id", "")
         days = context.get("working_days", 10)
-        title = f"File auto-closed incomplete (day {days}): {ref}"
+        title = f"Closed (incomplete): {ref}"
         body = (
             f"Submission {ref} reached {days} US working days without a broker reply and was "
-            f"administratively closed as CLOSED_INCOMPLETE. Authorized roles may reopen if a late reply arrives.\n\n"
-            f"[Simulated / outbox-only]"
+            f"closed as incomplete. Authorized staff can reopen it if a late reply arrives."
         )
         return title, body, f"/submissions/{sub_id}" if sub_id else "/dashboard"
 
@@ -108,14 +114,15 @@ def send_email(
         link=link,
     )
     db.add(notification)
-    db.flush()  # Populate notification.id within the same transaction
+    db.flush()
 
+    email_subject = f"[Tarnfield Underwriting] {title}"
     outbox_entry = OutboxEntry(
         notification_id=notification.id,
         batch_run_id=batch_run_id,
         recipient_email=recipient.email,
         kind=kind.value,
-        subject=title,
+        subject=email_subject,
         body=body,
         status="OUTBOX_ONLY",
     )

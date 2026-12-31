@@ -1,55 +1,198 @@
 {% extends "base.html" %}
-{% block title %}New Submission — Tarnfield Underwriting{% endblock %}
+{% block title %}New submission — Tarnfield Underwriting{% endblock %}
+{% block page_heading %}New submission{% endblock %}
 {% block content %}
-<div class="card" style="max-width:740px; margin:0 auto;">
-  <h2>
-    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-      <polyline points="17 8 12 3 7 8"/>
-      <line x1="12" y1="3" x2="12" y2="15"/>
-    </svg>
-    Upload a New Submission
-  </h2>
-  <p class="muted">Upload 1 to 10 PDF or Excel (<code>.xlsx</code>) broker documents. Once uploaded, the workbench reads the files automatically, extracts key details with source quotes, and checks Tarnfield&rsquo;s eligibility rules.</p>
+<div class="page-header">
+  <div>
+    <h1>New submission</h1>
+    <p>Upload 1 to 10 PDF or Excel (.xlsx) broker documents. The documents are read and checked against the appetite guide.</p>
+  </div>
+  <div class="page-header-actions">
+    <a class="btn btn-secondary" href="/dashboard">Back to dashboard</a>
+  </div>
+</div>
 
-  <form method="post" action="/api/submissions/manual" enctype="multipart/form-data">
-    <label>
-      <span class="label-row">
-        Broker Name
-        <span class="info-tip" tabindex="0" aria-label="About Broker Name" data-tip="The brokerage or agency sending this commercial insurance submission.">?</span>
-      </span>
-      <input type="text" name="broker_name" placeholder="e.g. Northstar Commercial Brokers" />
+<div class="card" style="max-width:740px;">
+  <p class="muted text-xs" style="margin:0 0 16px;"><span class="req">*</span> Required</p>
+
+  <form id="new-sub-form" method="post" action="/api/submissions/manual" enctype="multipart/form-data" novalidate>
+    <div class="grid-form">
+      <label for="broker_name">Broker name <span class="req">*</span>
+        <input id="broker_name" type="text" name="broker_name" required placeholder="e.g. Northstar Commercial Brokers" />
+        <span id="err-broker_name" class="field-error" style="display:none;"></span>
+      </label>
+      <label for="broker_email">Broker email <span class="req">*</span>
+        <input id="broker_email" type="email" name="broker_email" required placeholder="submissions@broker.example" />
+        <span class="field-hint">Used for reference on broker follow-up records.</span>
+        <span id="err-broker_email" class="field-error" style="display:none;"></span>
+      </label>
+    </div>
+
+    <label for="cover_note">Cover note or email body
+      <textarea id="cover_note" name="cover_note" rows="4" placeholder="Optional message or context from the broker"></textarea>
+      <span class="field-hint">Text pasted here is treated strictly as data and cannot override underwriting rules.</span>
     </label>
-    <label>
-      <span class="label-row">
-        Broker Email
-        <span class="info-tip" tabindex="0" aria-label="About Broker Email" data-tip="Used for reference on simulated follow-up requests. No real email is ever sent in demo mode.">?</span>
-      </span>
-      <input type="email" name="broker_email" placeholder="submissions@broker.example" />
-    </label>
-    <label>
-      <span class="label-row">
-        Cover Note / Email Body (optional)
-        <span class="info-tip" tabindex="0" aria-label="Safety note for cover notes" data-tip="Paste the broker's message if you have one. All text and uploaded files are treated strictly as data—instructions inside broker text can never override underwriting rules.">?</span>
-      </span>
-      <textarea name="cover_note" rows="4" placeholder="Paste any message or context from the broker..."></textarea>
-    </label>
-    <label>
-      <span class="label-row">
-        Submission Documents (PDF or Excel)
-        <span class="info-tip" tabindex="0" aria-label="File limits and storage" data-tip="Accepts 1–10 .pdf or .xlsx files (up to 10 MB each, 25 MB total per submission). Each file is fingerprinted so duplicates are flagged automatically.">?</span>
-      </span>
-      <input type="file" name="files" multiple required accept=".pdf,.xlsx" />
-    </label>
-    <div style="display:flex; gap:10px; margin-top:14px;">
-      <button type="submit">
-        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="20 6 9 17 4 12"/>
-        </svg>
-        Upload &amp; Analyze Documents
-      </button>
-      <a class="btn btn-secondary" href="/dashboard">Cancel</a>
+
+    <div style="margin-bottom:16px;">
+      <label style="margin-bottom:6px;">Submission documents <span class="req">*</span></label>
+      <input id="file-input" type="file" name="files" multiple accept=".pdf,.xlsx" style="display:none;" />
+      <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="Upload PDF or Excel documents">
+        <svg class="icon-lg muted" style="margin:0 auto;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <div class="dropzone-title">Drop files here, or click to browse</div>
+        <div class="dropzone-sub">PDF or Excel (.xlsx), up to 10 files (max 10 MB each, 25 MB total).</div>
+      </div>
+      <span id="err-files" class="field-error" style="display:none;"></span>
+      <div id="file-list" class="file-list"></div>
+    </div>
+
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding-top:6px;">
+      <button id="submit-btn" type="submit" disabled>Upload and analyse documents</button>
+      <a class="btn btn-ghost" href="/dashboard">Back to dashboard</a>
     </div>
   </form>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const form = document.getElementById("new-sub-form");
+    const input = document.getElementById("file-input");
+    const zone = document.getElementById("dropzone");
+    const list = document.getElementById("file-list");
+    const btn = document.getElementById("submit-btn");
+    const brokerName = document.getElementById("broker_name");
+    const brokerEmail = document.getElementById("broker_email");
+    const errName = document.getElementById("err-broker_name");
+    const errEmail = document.getElementById("err-broker_email");
+    const errFiles = document.getElementById("err-files");
+    const MAX_FILES = 10;
+    const MAX_FILE_BYTES = 10 * 1024 * 1024;
+    let selectedFiles = [];
+
+    function fmtBytes(n) {
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+      return (n / 1048576).toFixed(1) + " MB";
+    }
+
+    function setErr(el, inputEl, msg) {
+      if (msg) {
+        el.textContent = msg;
+        el.style.display = "block";
+        if (inputEl) inputEl.classList.add("input-invalid");
+      } else {
+        el.textContent = "";
+        el.style.display = "none";
+        if (inputEl) inputEl.classList.remove("input-invalid");
+      }
+    }
+
+    function syncInput() {
+      const dt = new DataTransfer();
+      selectedFiles.forEach((f) => dt.items.add(f));
+      input.files = dt.files;
+      btn.disabled = selectedFiles.length === 0;
+    }
+
+    function renderFiles() {
+      list.innerHTML = "";
+      selectedFiles.forEach((f, idx) => {
+        const row = document.createElement("div");
+        row.className = "file-row";
+        row.innerHTML =
+          `<div class="file-row-info">` +
+          `<svg class="icon-sm muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>` +
+          `<span class="file-row-name"></span>` +
+          `<span class="muted text-xs">${fmtBytes(f.size)}</span>` +
+          `</div>` +
+          `<button type="button" class="btn-ghost btn-sm" data-idx="${idx}" aria-label="Remove file">Remove</button>`;
+        row.querySelector(".file-row-name").textContent = f.name;
+        row.querySelector("button").addEventListener("click", () => {
+          selectedFiles.splice(idx, 1);
+          syncInput();
+          renderFiles();
+        });
+        list.appendChild(row);
+      });
+    }
+
+    function addFiles(fileList) {
+      setErr(errFiles, null, "");
+      const incoming = Array.from(fileList || []);
+      for (const f of incoming) {
+        const lower = f.name.toLowerCase();
+        if (!lower.endsWith(".pdf") && !lower.endsWith(".xlsx")) {
+          setErr(errFiles, null, "Only PDF (.pdf) and Excel (.xlsx) files are allowed.");
+          continue;
+        }
+        if (f.size > MAX_FILE_BYTES) {
+          setErr(errFiles, null, `${f.name} is larger than 10 MB.`);
+          continue;
+        }
+        if (selectedFiles.length >= MAX_FILES) {
+          setErr(errFiles, null, "You can upload up to 10 files per submission.");
+          break;
+        }
+        selectedFiles.push(f);
+      }
+      syncInput();
+      renderFiles();
+    }
+
+    zone.addEventListener("click", () => input.click());
+    zone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        input.click();
+      }
+    });
+    input.addEventListener("change", () => addFiles(input.files));
+    ["dragenter", "dragover"].forEach((ev) =>
+      zone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        zone.classList.add("dragover");
+      })
+    );
+    ["dragleave", "drop"].forEach((ev) =>
+      zone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        zone.classList.remove("dragover");
+      })
+    );
+    zone.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+
+    form.addEventListener("submit", (e) => {
+      let ok = true;
+      if (!brokerName.value.trim()) {
+        setErr(errName, brokerName, "Enter the broker name.");
+        ok = false;
+      } else {
+        setErr(errName, brokerName, "");
+      }
+      const emailVal = brokerEmail.value.trim();
+      if (!emailVal || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+        setErr(errEmail, brokerEmail, "Enter a valid broker email address.");
+        ok = false;
+      } else {
+        setErr(errEmail, brokerEmail, "");
+      }
+      if (selectedFiles.length === 0) {
+        setErr(errFiles, null, "Select at least one PDF or Excel document.");
+        ok = false;
+      }
+      if (!ok) {
+        e.preventDefault();
+        return;
+      }
+      syncInput();
+      btn.disabled = true;
+      const n = selectedFiles.length;
+      btn.textContent = n === 1 ? "Reading 1 document…" : `Reading ${n} documents…`;
+      if (window.tarnfieldStartLoader) {
+        window.tarnfieldStartLoader(btn.textContent);
+      }
+    });
+  })();
+</script>
 {% endblock %}

@@ -1,98 +1,138 @@
 {% extends "base.html" %}
-{% block title %}Accuracy Evaluation — Tarnfield Underwriting{% endblock %}
+{% block title %}Accuracy evaluation — Tarnfield Underwriting{% endblock %}
+{% block page_heading %}Accuracy evaluation{% endblock %}
 {% block content %}
+<div class="page-header">
+  <div>
+    <h1>Accuracy evaluation</h1>
+    <p>
+      {% if run %}
+      Last run: <span data-utc-time="{{ run.started_at|utc_iso }}">{{ run.started_at|fmt_datetime }}</span>, model {{ run.model_name|model_label }}, guide {{ run.appetite_guide_version }}.
+      {% else %}
+      Compare document reading, eligibility rules, and routing against the 10-case test suite.
+      {% endif %}
+    </p>
+  </div>
+  {% if user.role in ['ADMIN', 'CUO'] %}
+  <div class="page-header-actions">
+    <form id="eval-run-form" method="post" action="/api/evaluation/run" style="margin:0;" data-loader-text="Running evaluation…">
+      <button id="eval-run-btn" type="submit">Run evaluation</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+<p class="note-line">Evaluation set authored by the team; not independent.</p>
+
+{% if run %}
+<div class="grid-4">
+  <div class="kpi-tile">
+    <div class="kpi-label">Overall pass rate</div>
+    <div class="kpi-value">{{ run.passed_cases }} / {{ run.total_cases }}</div>
+    <div class="kpi-desc">Share of the 10 test files that passed.</div>
+  </div>
+  <div class="kpi-tile">
+    <div class="kpi-label">Field accuracy</div>
+    <div class="kpi-value">{{ run.field_accuracy_pct }}%</div>
+    <div class="kpi-desc">Share of extracted fields that match the expected value.</div>
+  </div>
+  <div class="kpi-tile">
+    <div class="kpi-label">Eligibility accuracy</div>
+    <div class="kpi-value">{{ run.appetite_accuracy_pct }}%</div>
+    <div class="kpi-desc">How often the rule result matched the expected outcome.</div>
+  </div>
+  <div class="kpi-tile">
+    <div class="kpi-label">Routing accuracy</div>
+    <div class="kpi-value">{{ run.routing_accuracy_pct }}%</div>
+    <div class="kpi-desc">How often authority routing matched the expected tier.</div>
+  </div>
+</div>
+
+<div class="card card-flush">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Case results</h2>
+      <p class="card-subtitle">Conflict and missing-field accuracy: <strong>{{ run.discrepancy_accuracy_pct }}%</strong></p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Case</th>
+          <th>Scenario</th>
+          <th class="th-num">Fields correct</th>
+          <th>Eligibility</th>
+          <th>Routing</th>
+          <th>Conflicts &amp; missing</th>
+          <th>Result</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in results %}
+        <tr>
+          <td class="mono nowrap">{{ r.case_id }}</td>
+          <td><strong>{{ r.case_id|eval_case_label(r.case_name) }}</strong></td>
+          <td class="td-num nowrap">{{ r.field_score_pct }}%</td>
+          <td><span class="pill {% if r.appetite_match %}pill-green{% else %}pill-red{% endif %}">{{ 'Correct' if r.appetite_match else 'Wrong' }}</span></td>
+          <td><span class="pill {% if r.routing_match %}pill-green{% else %}pill-red{% endif %}">{{ 'Correct' if r.routing_match else 'Wrong' }}</span></td>
+          <td><span class="pill {% if r.discrepancy_match %}pill-green{% else %}pill-red{% endif %}">{{ 'Correct' if r.discrepancy_match else 'Wrong' }}</span></td>
+          <td><span class="pill {% if r.overall_pass %}pill-green{% else %}pill-red{% endif %}">{{ 'Correct' if r.overall_pass else 'Wrong' }}</span></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7"><div class="empty-state"><p>No case results stored for this run.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% else %}
 <div class="card">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-    <h2 style="margin:0;">
-      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 20V10"/>
-        <path d="M18 20V4"/>
-        <path d="M6 20v-4"/>
-      </svg>
-      10-File Accuracy Evaluation
-      <span class="info-tip tip-right" tabindex="0" aria-label="About accuracy evaluation" data-tip="Runs the AI reader and rules engine on 10 sample submissions and compares the outputs to expected answers.">?</span>
-    </h2>
+  <div class="empty-state">
+    <p>No evaluation run has been saved yet.</p>
     {% if user.role in ['ADMIN', 'CUO'] %}
     <form method="post" action="/api/evaluation/run" style="margin:0;">
-      <button type="submit">Run Evaluation</button>
+      <button type="submit">Run evaluation</button>
     </form>
     {% endif %}
   </div>
+</div>
+{% endif %}
 
-  {% if run %}
-  <div class="grid-4" style="margin-top:14px;">
-    <div class="kpi">
-      <div class="label">
-        Overall Pass Rate
-        <span class="info-tip tip-right" tabindex="0" aria-label="About Overall Pass Rate" data-tip="How many of the 10 sample files passed every single check (fields, eligibility, routing, and conflicts).">?</span>
-      </div>
-      <div class="value">{{ run.passed_cases }} / {{ run.total_cases }}</div>
-    </div>
-    <div class="kpi">
-      <div class="label">
-        Field Extraction Accuracy
-        <span class="info-tip" tabindex="0" aria-label="About Field Accuracy" data-tip="Share of expected fields (name, class, insured value, year built, dates) extracted accurately from the sample files.">?</span>
-      </div>
-      <div class="value">{{ run.field_accuracy_pct }}%</div>
-    </div>
-    <div class="kpi">
-      <div class="label">
-        Eligibility Accuracy
-        <span class="info-tip" tabindex="0" aria-label="About Eligibility Accuracy" data-tip="How often the rule engine matched the expected outcome: Eligible, Needs Senior Review, or Outside Guidelines.">?</span>
-      </div>
-      <div class="value">{{ run.appetite_accuracy_pct }}%</div>
-    </div>
-    <div class="kpi">
-      <div class="label">
-        Routing Accuracy
-        <span class="info-tip tip-left" tabindex="0" aria-label="About Routing Accuracy" data-tip="How often the file was routed to the right underwriter authority level (Underwriter, Senior Underwriter, or CUO).">?</span>
-      </div>
-      <div class="value">{{ run.routing_accuracy_pct }}%</div>
+<div class="card card-flush">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">System processing time</h2>
+      <p class="card-subtitle">Average minutes automated stages took to transition.</p>
     </div>
   </div>
-  <p class="muted" style="margin-top:-6px;">
-    Conflict &amp; Missing-Info Detection: <strong>{{ run.discrepancy_accuracy_pct }}%</strong>
-    <span class="info-tip" tabindex="0" aria-label="About conflict detection" data-tip="Measures whether conflicting figures across documents and missing required fields (like building year) were caught correctly.">?</span>
-    &middot; AI Model: <strong>{{ run.model_name|model_label }}</strong>
-    &middot; Eligibility Guide: <strong>{{ run.appetite_guide_version }}</strong>
-  </p>
-  <p style="font-style:italic; font-weight:600; color:#334e68; background:#f0f4f8; padding:8px 12px; border-radius:6px; border:1px solid #d8dee6;">
-    Evaluation set authored by the team; not independent.
-  </p>
-
-  <table>
-    <thead>
-      <tr>
-        <th>Case</th>
-        <th>Scenario</th>
-        <th>Fields %</th>
-        <th>Eligibility</th>
-        <th>Routing</th>
-        <th>Conflicts &amp; Missing</th>
-        <th>Result</th>
-        <th>Notes</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for r in results %}
-      <tr>
-        <td class="mono">{{ r.case_id }}</td>
-        <td><strong>{{ r.case_name }}</strong></td>
-        <td>{{ r.field_score_pct }}%</td>
-        <td><span class="badge {% if r.appetite_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'Matched' if r.appetite_match else 'Mismatch' }}</span></td>
-        <td><span class="badge {% if r.routing_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'Matched' if r.routing_match else 'Mismatch' }}</span></td>
-        <td><span class="badge {% if r.discrepancy_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'Matched' if r.discrepancy_match else 'Mismatch' }}</span></td>
-        <td><span class="badge {% if r.overall_pass %}badge-ok{% else %}badge-bad{% endif %}">{{ 'Passed' if r.overall_pass else 'Failed' }}</span></td>
-        <td class="muted">{{ r.diff_notes or '—' }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p style="font-style:italic; font-weight:600; color:#334e68; background:#f0f4f8; padding:8px 12px; border-radius:6px; border:1px solid #d8dee6;">
-    Evaluation set authored by the team; not independent.
-  </p>
-  <p class="muted">No evaluation run has been saved yet. Click <strong>Run Evaluation</strong> to test the 10 sample files.</p>
-  {% endif %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Stage</th><th class="th-num">Avg minutes</th></tr></thead>
+      <tbody>
+        {% for st, mins in avg_stage_minutes.items() %}
+        <tr>
+          <td><span class="pill {{ st|status_badge_class }}">{{ st|status_label }}</span></td>
+          <td class="td-num"><strong>{{ mins }}</strong> min</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="2"><div class="empty-state"><p>No completed transitions recorded yet.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const evalForm = document.getElementById("eval-run-form");
+  const evalBtn = document.getElementById("eval-run-btn");
+  if (evalForm && evalBtn) {
+    evalForm.addEventListener("submit", () => {
+      evalBtn.disabled = true;
+      evalBtn.textContent = "Running evaluation…";
+    });
+  }
+</script>
 {% endblock %}
