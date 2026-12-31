@@ -9,10 +9,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import ssl
 import time
 from typing import Any
 from urllib.parse import urlparse
 
+import certifi
 from fastapi import Depends, HTTPException, Request, status
 import httpx
 import jwt
@@ -45,7 +47,13 @@ def _get_jwks_client() -> PyJWKClient:
         or _jwks_client_url != settings.neon_auth_jwks_url
         or (now - _jwks_client_created_at) >= _JWKS_CACHE_TTL_SECONDS
     ):
-        _jwks_client = PyJWKClient(settings.neon_auth_jwks_url, cache_jwk_set=True, lifespan=_JWKS_CACHE_TTL_SECONDS)
+        ssl_context = ssl.create_default_context(cafile=certifi.where())
+        _jwks_client = PyJWKClient(
+            settings.neon_auth_jwks_url,
+            cache_jwk_set=True,
+            lifespan=_JWKS_CACHE_TTL_SECONDS,
+            ssl_context=ssl_context,
+        )
         _jwks_client_url = settings.neon_auth_jwks_url
         _jwks_client_created_at = now
     return _jwks_client

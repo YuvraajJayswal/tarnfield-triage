@@ -959,18 +959,31 @@ def api_gate_g5(
 # Audit & Compliance
 # ---------------------------------------------------------------------------
 
+def _parse_optional_int(raw: str | None, field_name: str) -> int | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return int(raw.strip())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"{field_name} must be an integer."
+        ) from exc
+
+
 @app.get("/audit", response_class=HTMLResponse)
 def audit_page(
     request: Request,
-    sample_size: int | None = Query(None),
-    seed: int | None = Query(None),
+    sample_size: str | None = Query(None),
+    seed: str | None = Query(None),
     user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    parsed_sample_size = _parse_optional_int(sample_size, "sample_size")
+    parsed_seed = _parse_optional_int(seed, "seed")
     all_records = db.execute(select(AuditRecord).order_by(AuditRecord.decided_at.desc())).scalars().all()
-    if sample_size is not None and sample_size > 0:
-        n = min(sample_size, 50, len(all_records))
-        rng = random.Random(seed) if seed is not None else random.SystemRandom()
+    if parsed_sample_size is not None and parsed_sample_size > 0:
+        n = min(parsed_sample_size, 50, len(all_records))
+        rng = random.Random(parsed_seed) if parsed_seed is not None else random.SystemRandom()
         records = rng.sample(all_records, n) if n else []
         sample_ids = ",".join(str(r.id) for r in records)
     else:
@@ -983,8 +996,8 @@ def audit_page(
             request,
             user,
             records=records,
-            sample_size=sample_size,
-            seed=seed,
+            sample_size=parsed_sample_size,
+            seed=parsed_seed,
             sample_ids=sample_ids,
         ),
     )
@@ -993,13 +1006,14 @@ def audit_page(
 @app.get("/api/audit/sample")
 def api_audit_sample(
     size: int = Query(10, ge=1, le=50),
-    seed: int | None = Query(None),
+    seed: str | None = Query(None),
     _user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    parsed_seed = _parse_optional_int(seed, "seed")
     rows = db.execute(select(AuditRecord).order_by(AuditRecord.decided_at.desc())).scalars().all()
     n = min(size, len(rows))
-    rng = random.Random(seed) if seed is not None else random.SystemRandom()
+    rng = random.Random(parsed_seed) if parsed_seed is not None else random.SystemRandom()
     picked = rng.sample(rows, n) if n else []
     return {
         "count": len(picked),
