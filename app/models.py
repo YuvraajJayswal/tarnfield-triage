@@ -208,7 +208,7 @@ class BatchRunItem(Base):
     __tablename__ = "batch_run_items"
     __table_args__ = (
         CheckConstraint(
-            "outcome IN ('CREATED','SKIPPED_DUPLICATE','SKIPPED_NO_ATTACHMENTS','FAILED')",
+            "outcome IN ('CREATED','SKIPPED_DUPLICATE','SKIPPED_NO_ATTACHMENTS','SKIPPED_IRRELEVANT','FAILED')",
             name="ck_batch_run_items_outcome",
         ),
     )
@@ -419,7 +419,7 @@ class BrokerCommunication(Base):
     __tablename__ = "broker_communications"
     __table_args__ = (
         CheckConstraint(
-            "direction IN ('OUTBOUND_SIMULATED','REMINDER_SIMULATED','INBOUND_RECORDED')",
+            "direction IN ('OUTBOUND_SIMULATED','OUTBOUND_SENT','OUTBOUND_FAILED','REMINDER_SIMULATED','INBOUND_RECORDED')",
             name="ck_broker_comms_direction",
         ),
     )
@@ -709,9 +709,19 @@ class OutboxEntry(Base):
 
 
 class InboxMessage(Base):
-    """Seeded/simulated intake inbox stored in Postgres (CORRECTIONS.md #21)."""
+    """Shared intake inbox stored in Postgres (populated by Gmail IMAP sync or sample seed)."""
 
     __tablename__ = "inbox_messages"
+    __table_args__ = (
+        CheckConstraint(
+            "tag IN ('UNCLASSIFIED','SUBMISSION','IRRELEVANT')",
+            name="ck_inbox_messages_tag",
+        ),
+        CheckConstraint(
+            "tag_source IS NULL OR tag_source IN ('AI','MANUAL','FALLBACK')",
+            name="ck_inbox_messages_tag_source",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
@@ -724,6 +734,13 @@ class InboxMessage(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    tag: Mapped[str] = mapped_column(
+        String(24), nullable=False, server_default=text("'UNCLASSIFIED'")
+    )
+    tag_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tag_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    tagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    imap_uid: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ingested_submission_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("submissions.id"), nullable=True
     )

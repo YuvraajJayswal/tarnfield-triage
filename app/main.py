@@ -88,6 +88,8 @@ from app.services.preprocessing import (
     sanitize_filename,
     validate_upload_bytes,
 )
+from app.services.agents import classify_inbox_email
+from app.services.email_service import MailConfigError, fetch_shared_inbox
 from app.services.workflow import (
     ConflictError,
     gate_g0_approve_batch,
@@ -100,6 +102,7 @@ from app.services.workflow import (
     get_current_appetite,
     get_current_completeness,
     get_current_extraction,
+    handoff_to_underwriter,
     has_gate_approval,
     next_submission_reference,
     reassign_submission,
@@ -142,7 +145,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Tarnfield Underwriting", lifespan=lifespan)
+app = FastAPI(title="Tarnfield Commercial Insurance", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
 
@@ -266,7 +269,7 @@ async def auth_login(
             _base_ctx(
                 request,
                 None,
-                error="This account does not have access to Tarnfield Underwriting.",
+                error="This account does not have access to Tarnfield Commercial Insurance.",
                 email_value=clean_email,
             ),
             status_code=403,
@@ -721,6 +724,7 @@ def submission_detail_page(
             open_discs=open_discrepancies(ext.discrepancies_json if ext else []),
             business_classes=[c.value for c in CanonicalBusinessClass],
             decline_codes=[c.value for c in DeclineReasonCode],
+            smtp_ready=bool(get_settings().email_enabled and get_settings().smtp_configured),
             msg=request.query_params.get("msg"),
             err=request.query_params.get("err"),
         ),
@@ -969,10 +973,57 @@ def api_gate_g3(
     if sub is None:
         raise HTTPException(status_code=404, detail="Submission not found.")
     try:
-        gate_g3_send_broker_request(db, sub, expected_version, user, subject, body)
+        _sub, direction, smtp_err = gate_g3_send_broker_request(db, sub, expected_version, user, subject, body)
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Follow-up+logged+(simulated)", status_code=303)
+    if direction == "OUTBOUND_SENT":
+        return RedirectResponse(url=f"/submissions/{sub_id}?msg=Follow-up+email+sent+to+broker", status_code=303)
+    if direction == "OUTBOUND_FAILED":
+        return RedirectResponse(
+            url=f"/submissions/{sub_id}?err={quote_plus('Could not send email: ' + (smtp_err or 'SMTP error'))}",
+            status_code=303,
+        )
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Follow-up+logged+(SMTP+not+enabled)", status_code=303)
+
+
+@app.post("/api/submissions/{sub_id}/handoff", dependencies=[Depends(require_csrf)])
+def api_handoff_to_underwriter(
+    sub_id: uuid.UUID,
+    expected_version: int = Form(...),
+    target_user_id: str = Form(""),
+    notes: str = Form(""),
+    user: AppUser = Depends(
+        require_roles(
+            UserRole.ASSISTANT,
+            UserRole.SENIOR_UNDERWRITER,
+            UserRole.CUO,
+            UserRole.ADMIN,
+        )
+    ),
+    db: Session = Depends(get_db),
+):
+    sub = db.get(Submission, sub_id)
+    if sub is None:
+        raise HTTPException(status_code=404, detail="Submission not found.")
+    parsed_target = None
+    if target_user_id.strip():
+        try:
+            parsed_target = uuid.UUID(target_user_id.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid underwriter selection.") from exc
+    try:
+        assignee = handoff_to_underwriter(
+            db,
+            sub,
+            expected_version,
+            user,
+            target_user_id=parsed_target,
+            notes=notes.strip() or None,
+        )
+    except (ConflictError, DomainRuleError, ValueError) as exc:
+        raise _handle_rule_err(exc) from exc
+    msg = quote_plus(f"Passed to {assignee.full_name} for underwriting review.")
+    return RedirectResponse(url=f"/submissions/{sub_id}?msg={msg}", status_code=303)
 
 
 @app.post("/api/submissions/{sub_id}/broker-response", dependencies=[Depends(require_csrf)])
@@ -1424,10 +1475,19 @@ def _render_inbox(request: Request, user: AppUser, db: Session) -> HTMLResponse:
             st_lbl, st_cls = "Failed", "pill-red"
         elif bi and bi.outcome == "SKIPPED_DUPLICATE":
             st_lbl, st_cls = "Duplicate", "pill-amber"
+        elif m.tag == "IRRELEVANT":
+            st_lbl, st_cls = "Irrelevant", "pill-gray"
         elif linked_sub is not None or (bi and bi.outcome == "CREATED"):
             st_lbl, st_cls = "Processed", "pill-green"
         else:
             st_lbl, st_cls = "New", "pill-blue"
+
+        if m.tag == "SUBMISSION":
+            tag_lbl, tag_cls = "Submission", "pill-blue"
+        elif m.tag == "IRRELEVANT":
+            tag_lbl, tag_cls = "Irrelevant", "pill-gray"
+        else:
+            tag_lbl, tag_cls = "Unclassified", "pill-amber"
 
         inbox_rows.append(
             {
@@ -1437,6 +1497,8 @@ def _render_inbox(request: Request, user: AppUser, db: Session) -> HTMLResponse:
                 "sub": linked_sub,
                 "status_label": st_lbl,
                 "status_class": st_cls,
+                "tag_label": tag_lbl,
+                "tag_class": tag_cls,
             }
         )
 
@@ -1447,6 +1509,7 @@ def _render_inbox(request: Request, user: AppUser, db: Session) -> HTMLResponse:
 
     last_checked_iso = utc_iso(_last_mail_check_at) if _last_mail_check_at else ""
     last_checked_display = fmt_datetime(_last_mail_check_at) if _last_mail_check_at else "Not checked yet"
+    settings = get_settings()
 
     return templates.TemplateResponse(
         request,
@@ -1466,6 +1529,10 @@ def _render_inbox(request: Request, user: AppUser, db: Session) -> HTMLResponse:
             uw_users=uw_users,
             last_checked_iso=last_checked_iso,
             last_checked_display=last_checked_display,
+            imap_ready=settings.imap_configured,
+            smtp_ready=bool(settings.email_enabled and settings.smtp_configured),
+            inbox_sub_count=sum(1 for r in inbox_rows if r["msg"].tag == "SUBMISSION"),
+            inbox_irr_count=sum(1 for r in inbox_rows if r["msg"].tag == "IRRELEVANT"),
         ),
     )
 
@@ -1497,14 +1564,75 @@ def api_inbox_check_mail(
     running = db.execute(select(BatchRun.id).where(BatchRun.status == "RUNNING").limit(1)).first()
     if running is not None:
         return RedirectResponse(url="/inbox?err=A+batch+is+running.+Please+wait.", status_code=303)
-    imap_host = os.getenv("IMAP_HOST", "").strip()
-    if not imap_host:
+    try:
+        stats = fetch_shared_inbox(db, limit=50)
+    except MailConfigError:
         return RedirectResponse(
-            url="/inbox?err=Could+not+reach+the+mail+server.+Try+again+in+a+minute.",
+            url="/inbox?err=" + quote_plus("Shared inbox is not connected yet. Set IMAP_USERNAME and IMAP_PASSWORD in Render."),
             status_code=303,
         )
+    except Exception as exc:
+        return RedirectResponse(
+            url="/inbox?err=" + quote_plus(f"Could not fetch mail: {str(exc)[:180]}"),
+            status_code=303,
+        )
+
+    # Tag any newly fetched (or previously untagged) emails right away.
+    unclassified = db.execute(
+        select(InboxMessage).where(InboxMessage.tag == "UNCLASSIFIED").order_by(InboxMessage.received_at.desc())
+    ).scalars().all()
+    sub_tagged = 0
+    irr_tagged = 0
+    for m in unclassified:
+        atts = db.execute(
+            select(InboxAttachment.filename).where(InboxAttachment.inbox_message_id == m.id)
+        ).scalars().all()
+        tag, reason, source = classify_inbox_email(
+            db,
+            sender_email=m.sender_email,
+            subject=m.subject,
+            body_text=m.body_text,
+            attachment_names=list(atts),
+            use_llm=True,
+        )
+        m.tag = tag
+        m.tag_reason = reason
+        m.tag_source = source
+        m.tagged_at = datetime.now(timezone.utc)
+        if tag == "SUBMISSION":
+            sub_tagged += 1
+        else:
+            irr_tagged += 1
+    if unclassified:
+        db.commit()
+
     _last_mail_check_at = datetime.now(timezone.utc)
-    return RedirectResponse(url="/inbox?msg=Mailbox+checked.", status_code=303)
+    msg = quote_plus(
+        f"Mailbox checked: {stats['fetched']} new email(s) fetched, {sub_tagged} tagged submission, {irr_tagged} tagged irrelevant."
+    )
+    return RedirectResponse(url=f"/inbox?msg={msg}", status_code=303)
+
+
+@app.post("/api/inbox/{msg_id}/tag", dependencies=[Depends(require_csrf)])
+def api_inbox_set_tag(
+    msg_id: uuid.UUID,
+    tag: str = Form(...),
+    _user: AppUser = Depends(require_roles(UserRole.ADMIN, UserRole.CUO)),
+    db: Session = Depends(get_db),
+):
+    clean_tag = tag.strip().upper()
+    if clean_tag not in {"SUBMISSION", "IRRELEVANT"}:
+        raise HTTPException(status_code=400, detail="Tag must be SUBMISSION or IRRELEVANT.")
+    m = db.get(InboxMessage, msg_id)
+    if m is None:
+        raise HTTPException(status_code=404, detail="Message not found.")
+    m.tag = clean_tag
+    m.tag_source = "MANUAL"
+    m.tag_reason = "Manually updated in Intake Inbox."
+    m.tagged_at = datetime.now(timezone.utc)
+    db.commit()
+    lbl = "Submission" if clean_tag == "SUBMISSION" else "Irrelevant"
+    return RedirectResponse(url=f"/inbox?msg={quote_plus(f'Email tagged as {lbl}.')}", status_code=303)
 
 
 @app.get("/api/inbox/{msg_id}/attachments/{att_id}")
@@ -1761,11 +1889,17 @@ def api_admin_run_batch(
     db: Session = Depends(get_db),
 ):
     try:
-        batch = run_batch_from_inbox(db, trigger_source="MANUAL", triggered_by=user)
+        batch = run_batch_from_inbox(
+            db,
+            trigger_source="MANUAL",
+            triggered_by=user,
+            fetch_imap=True,
+            auto_assign_assistants=True,
+        )
     except ConflictError:
         return RedirectResponse(url="/inbox?err=A+batch+is+running.+Please+wait.", status_code=303)
     msg = quote_plus(
-        f"Created {batch.submissions_created}, duplicates {batch.emails_deduped}, failed {batch.submissions_failed}."
+        f"Created {batch.submissions_created} (assigned to Assistants), duplicates {batch.emails_deduped}, failed {batch.submissions_failed}."
     )
     return RedirectResponse(url=f"/inbox?msg={msg}", status_code=303)
 
@@ -1814,7 +1948,13 @@ async def api_admin_approve_batch(
 
 def _cron_batch_bg() -> None:
     with get_session_factory()() as db:
-        run_batch_from_inbox(db, trigger_source="CRON", triggered_by=None)
+        run_batch_from_inbox(
+            db,
+            trigger_source="CRON",
+            triggered_by=None,
+            fetch_imap=True,
+            auto_assign_assistants=True,
+        )
 
 
 @app.post("/api/cron/nightly-batch", status_code=202)

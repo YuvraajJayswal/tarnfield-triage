@@ -162,13 +162,15 @@ DOC_CATEGORY_LABELS: dict[str, str] = {
 }
 
 COMM_DIRECTION_META: dict[str, tuple[str, str]] = {
+    "OUTBOUND_SENT": ("Email sent to broker", "pill-green"),
+    "OUTBOUND_FAILED": ("Email failed to send", "pill-red"),
     "OUTBOUND_SIMULATED": ("Logged only, not sent to broker", "pill-amber"),
     "REMINDER_SIMULATED": ("Day-5 reminder (logged only)", "pill-amber"),
     "INBOUND_RECORDED": ("Broker reply recorded", "pill-green"),
 }
 
 NOTIF_KIND_LABELS: dict[str, str] = {
-    "BATCH_DIGEST": "Daily digest",
+    "BATCH_DIGEST": "Intake digest",
     "FILE_ASSIGNED": "Assigned to you",
     "FILE_ESCALATED": "Escalated",
     "BROKER_REMINDER": "Broker follow-up",
@@ -208,7 +210,7 @@ BATCH_STATUS_META: dict[str, tuple[str, str]] = {
 }
 
 TRIGGER_LABELS: dict[str, str] = {
-    "CRON": "Scheduled daily run",
+    "CRON": "Scheduled run (every 3 hrs)",
     "MANUAL": "Manual run",
 }
 
@@ -480,7 +482,7 @@ def clean_notif_title(title: str | None) -> str:
     if not title:
         return "Notification"
     out = str(title).strip()
-    out = re.sub(r"^\[Tarnfield Underwriting\]\s*", "", out, flags=re.I)
+    out = re.sub(r"^\[Tarnfield (?:Underwriting|Commercial Insurance)\]\s*", "", out, flags=re.I)
     out = re.sub(r"\s*-\s*Batch\s+\d{4}-\d{2}-\d{2}$", "", out)
     out = out.replace("New Submission(s) Assigned", "new submissions assigned")
     out = out.replace("1 new submissions assigned", "1 new submission assigned")

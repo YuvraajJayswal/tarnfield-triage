@@ -22,7 +22,7 @@
 
   function cleanNotifTitle(raw) {
     let s = String(raw || "Notification").trim();
-    s = s.replace(/^\[Tarnfield Underwriting\]\s*/i, "");
+    s = s.replace(/^\[Tarnfield (?:Underwriting|Commercial Insurance)\]\s*/i, "");
     s = s.replace(/\s*-\s*Batch\s+\d{4}-\d{2}-\d{2}$/, "");
     s = s.replace(/(\d+)\s+new\s+submission\(s\)\s+assigned/i, (_, n) =>
       n === "1" ? "1 new submission assigned" : n + " new submissions assigned"

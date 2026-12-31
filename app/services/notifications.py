@@ -116,7 +116,7 @@ def send_email(
     db.add(notification)
     db.flush()
 
-    email_subject = f"[Tarnfield Underwriting] {title}"
+    email_subject = f"[Tarnfield Commercial Insurance] {title}"
     outbox_entry = OutboxEntry(
         notification_id=notification.id,
         batch_run_id=batch_run_id,
