@@ -60,7 +60,7 @@
 
       <form id="login-form" method="post" action="/auth/login" novalidate data-loader-text="Signing you in…">
         <label for="login-email">Work email
-          <input id="login-email" type="email" name="email" required value="{{ email_value|default('') }}" placeholder="name@tarnfield.example" autocomplete="username" class="{% if error %}input-invalid{% endif %}" />
+          <input id="login-email" type="email" name="email" required value="{{ email_value|default('') }}" placeholder="name@tarnfield.com" autocomplete="username" class="{% if error %}input-invalid{% endif %}" />
         </label>
         <label for="login-password">Password
           <input id="login-password" type="password" name="password" required placeholder="Enter your password" autocomplete="current-password" class="{% if error %}input-invalid{% endif %}" />
