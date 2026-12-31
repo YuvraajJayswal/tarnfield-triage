@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Audit &amp; Compliance — Tarnfield Underwriting{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <h2 style="margin:0;">
+      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="16" y1="13" x2="8" y2="13"/>
+        <line x1="16" y1="17" x2="8" y2="17"/>
+      </svg>
+      Audit &amp; Compliance Ledger
+      <span class="info-tip tip-right" tabindex="0" aria-label="About permanent audit ledger" data-tip="Every underwriting decision is stored permanently. The database blocks editing or deleting past records so compliance teams have a tamper-proof history.">?</span>
+    </h2>
+    <div style="display:flex; gap:8px;">
+      <a class="btn btn-secondary btn-sm" href="/api/audit/export.csv{% if sample_ids %}?ids={{ sample_ids }}{% endif %}">Export CSV</a>
+      <a class="btn btn-secondary btn-sm" href="/api/audit/export.json{% if sample_ids %}?ids={{ sample_ids }}{% endif %}">Export JSON</a>
+    </div>
+  </div>
+  <p class="muted">Permanent, read-only history of every underwriting decision. Compliance reviewers can draw random samples and export records for inspection.</p>
+
+  <form method="get" action="/audit" style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:14px;">
+    <label style="margin:0; width:150px;">
+      <span class="label-row">
+        Sample Size
+        <span class="info-tip tip-right" tabindex="0" aria-label="About sample size" data-tip="How many random decisions to pull for a compliance spot-check (1 to 50).">?</span>
+      </span>
+      <input type="number" name="sample_size" min="1" max="50" value="{{ sample_size or 10 }}" />
+    </label>
+    <label style="margin:0; width:170px;">
+      <span class="label-row">
+        Optional Seed
+        <span class="info-tip" tabindex="0" aria-label="About reproducible seed" data-tip="Leave blank for a fresh random draw, or enter a number (like 42) so someone else can reproduce the exact same sample later.">?</span>
+      </span>
+      <input type="number" name="seed" value="{{ seed if seed is not none else '' }}" placeholder="Leave blank for random" />
+    </label>
+    <button type="submit">Draw Random Sample</button>
+    <a class="btn btn-secondary" href="/audit">Show All</a>
+  </form>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Submission</th>
+        <th>Decision</th>
+        <th>Eligibility</th>
+        <th>Guide Version</th>
+        <th>Override?</th>
+        <th>Decided By</th>
+        <th>When</th>
+        <th>Evidence</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in records %}
+      <tr>
+        <td><a class="mono" href="/submissions/{{ r.submission_id }}">{{ r.submission_reference }}</a></td>
+        <td>
+          <span class="badge {% if r.decision == 'QUOTE' %}badge-ok{% elif r.decision == 'DECLINE' %}badge-bad{% else %}badge-warn{% endif %}">{{ r.decision|decision_label }}</span>
+          {% if r.decline_reason_code %}
+          <br /><span class="muted">{{ r.decline_reason_code|decline_label }}</span>
+          {% endif %}
+        </td>
+        <td>
+          <span class="badge {{ r.appetite_result|appetite_badge_class }}">{{ r.appetite_result|appetite_label }}</span>
+        </td>
+        <td>{{ r.appetite_guide_version }}</td>
+        <td>
+          {% if r.is_override %}
+          <span class="badge badge-warn">Yes</span>
+          {% if r.override_reason %}<div class="muted" style="margin-top:2px;">{{ r.override_reason }}</div>{% endif %}
+          {% else %}
+          <span class="muted">No</span>
+          {% endif %}
+        </td>
+        <td>
+          {{ r.decided_by_email }}<br />
+          <span class="muted">{{ r.decided_by_role|role_label }}</span>
+        </td>
+        <td style="white-space:nowrap;">{{ r.decided_at|fmt_datetime }}</td>
+        <td>
+          <details>
+            <summary style="cursor:pointer; font-weight:600; color:var(--primary);">View Evidence</summary>
+            <div style="font-size:12px; max-width:340px; margin-top:6px; background:#f8fafc; border:1px solid #e6ebf1; border-radius:6px; padding:8px;">
+              <div><strong>Decision Note:</strong> {{ r.decision_note }}</div>
+              {% if r.source_files_snapshot_json %}
+              <div style="margin-top:6px;">
+                <strong>Files Checked:</strong>
+                <ul style="margin:3px 0 0 16px; padding:0;">
+                  {% for f in r.source_files_snapshot_json %}
+                  <li>{{ f.filename if f is mapping else f }}{% if f is mapping and f.sha256 %} <span class="muted mono" title="{{ f.sha256 }}">({{ f.sha256[:10] }}&hellip;)</span>{% endif %}</li>
+                  {% endfor %}
+                </ul>
+              </div>
+              {% endif %}
+              {% if r.agent_versions_json %}
+              <div style="margin-top:6px;">
+                <strong>AI / Guide Versions:</strong>
+                <div class="muted">
+                  {% if r.agent_versions_json is mapping %}
+                    {% for k, v in r.agent_versions_json.items() %}
+                    <div>{{ k|replace('_', ' ')|title }}: {{ v|model_label }}</div>
+                    {% endfor %}
+                  {% else %}
+                    {{ r.agent_versions_json }}
+                  {% endif %}
+                </div>
+              </div>
+              {% endif %}
+              <details style="margin-top:6px;">
+                <summary class="muted" style="cursor:pointer;">Technical details (JSON)</summary>
+                <pre class="mono" style="font-size:11px; overflow:auto; max-height:140px; margin:4px 0 0;">{{ {'files': r.source_files_snapshot_json, 'models': r.agent_versions_json}|pretty_json }}</pre>
+              </details>
+            </div>
+          </details>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" class="muted">No decisions have been recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

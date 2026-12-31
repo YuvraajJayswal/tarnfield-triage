@@ -1,0 +1,184 @@
+"""Neon Auth REST + JWKS verification, CSRF protection, and RBAC dependencies.
+
+Follows CORRECTIONS.md #4: Neon Auth is the primary auth path (fallback to
+4-6 seeded hashed-password demo accounts only if Neon Auth fails before Fri 2 Jan 2027 10:00 IST).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import ssl
+import time
+from typing import Any
+from urllib.parse import urlparse
+
+import certifi
+from fastapi import Depends, HTTPException, Request, status
+import httpx
+import jwt
+from jwt import PyJWKClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.database import get_db
+from app.domain.constants import UserRole
+from app.models import AppUser
+
+SESSION_COOKIE_NAME = "tarnfield_session"
+CSRF_COOKIE_NAME = "tarnfield_csrf"
+
+_jwks_client: PyJWKClient | None = None
+_jwks_client_url: str | None = None
+_jwks_client_created_at: float = 0.0
+_JWKS_CACHE_TTL_SECONDS = 900  # 15 minutes per PRD 10.2
+
+
+def _get_jwks_client() -> PyJWKClient:
+    global _jwks_client, _jwks_client_url, _jwks_client_created_at
+    settings = get_settings()
+    if not settings.neon_auth_jwks_url:
+        raise RuntimeError("NEON_AUTH_JWKS_URL is not set.")
+    now = time.monotonic()
+    if (
+        _jwks_client is None
+        or _jwks_client_url != settings.neon_auth_jwks_url
+        or (now - _jwks_client_created_at) >= _JWKS_CACHE_TTL_SECONDS
+    ):
+        ssl_context = ssl.create_default_context(cafile=certifi.where())
+        _jwks_client = PyJWKClient(
+            settings.neon_auth_jwks_url,
+            cache_jwk_set=True,
+            lifespan=_JWKS_CACHE_TTL_SECONDS,
+            ssl_context=ssl_context,
+        )
+        _jwks_client_url = settings.neon_auth_jwks_url
+        _jwks_client_created_at = now
+    return _jwks_client
+
+
+def _auth_origin() -> str:
+    parsed = urlparse(get_settings().neon_auth_base_url)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def verify_neon_auth_jwt(token: str) -> dict[str, Any]:
+    """Verify EdDSA JWT from Neon Auth against branch JWKS."""
+    jwks = _get_jwks_client()
+    signing_key = jwks.get_signing_key_from_jwt(token)
+    origin = _auth_origin()
+    return jwt.decode(
+        token,
+        signing_key.key,
+        algorithms=["EdDSA", "RS256"],
+        issuer=origin,
+        audience=origin,
+    )
+
+
+async def neon_auth_sign_in(email: str, password: str) -> tuple[str, dict[str, Any]]:
+    """Sign in via Neon Auth REST endpoint and return (jwt_token, user_dict)."""
+    settings = get_settings()
+    if not settings.neon_auth_base_url:
+        raise HTTPException(status_code=503, detail="Neon Auth is not configured.")
+    origin = settings.app_base_url
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            f"{settings.neon_auth_base_url}/sign-in/email",
+            json={"email": email, "password": password},
+            headers={"Origin": origin, "Content-Type": "application/json"},
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+        data = resp.json()
+        token = resp.headers.get("set-auth-jwt")
+        if not token:
+            token_resp = await client.get(
+                f"{settings.neon_auth_base_url}/token",
+                headers={"Origin": origin},
+                cookies=resp.cookies,
+            )
+            if token_resp.status_code == 200:
+                token = token_resp.json().get("token")
+        if not token:
+            raise HTTPException(status_code=502, detail="Auth service did not return a JWT.")
+        return token, data.get("user") or {}
+
+
+def generate_csrf_token(subject: str) -> str:
+    secret = get_settings().app_session_secret
+    if not secret:
+        # Ephemeral fallback for local dev only if APP_SESSION_SECRET unset
+        raise RuntimeError("APP_SESSION_SECRET must be set to sign CSRF tokens.")
+    nonce = secrets.token_hex(16)
+    msg = f"{subject}:{nonce}".encode("utf-8")
+    sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    return f"{nonce}.{sig}"
+
+
+def verify_csrf_token(token: str | None, cookie_token: str | None) -> bool:
+    if not token or not cookie_token:
+        return False
+    return hmac.compare_digest(token, cookie_token)
+
+
+def get_current_user(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AppUser:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+
+    try:
+        claims = verify_neon_auth_jwt(token)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired session.") from exc
+
+    sub = claims.get("sub")
+    email = claims.get("email")
+    user = None
+    if sub:
+        user = db.execute(select(AppUser).where(AppUser.neon_auth_user_id == str(sub))).scalar_one_or_none()
+    if user is None and email:
+        user = db.execute(select(AppUser).where(AppUser.email == str(email).lower())).scalar_one_or_none()
+        if user is not None and sub and not user.neon_auth_user_id:
+            user.neon_auth_user_id = str(sub)
+            db.commit()
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not provisioned or inactive.")
+    return user
+
+
+def require_roles(*allowed_roles: UserRole):
+    allowed = {r.value for r in allowed_roles}
+
+    def _checker(user: AppUser = Depends(get_current_user)) -> AppUser:
+        if user.role not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Role {user.role} is not permitted for this action.",
+            )
+        return user
+
+    return _checker
+
+
+async def require_csrf(request: Request) -> None:
+    if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
+        cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+        token = request.headers.get("x-csrf-token")
+        if not token:
+            ctype = request.headers.get("content-type", "")
+            if "application/x-www-form-urlencoded" in ctype or "multipart/form-data" in ctype:
+                form = await request.form()
+                raw = form.get("csrf_token")
+                token = str(raw) if raw is not None else None
+        if not verify_csrf_token(token, cookie_token):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")

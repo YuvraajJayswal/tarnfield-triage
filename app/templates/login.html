@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Sign in — Tarnfield Underwriting{% endblock %}
+{% block content %}
+<div class="grid-2" style="max-width:900px; margin:28px auto;">
+  <div class="card">
+    <h2>
+      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+      </svg>
+      Sign in to Tarnfield Workbench
+    </h2>
+    <p class="muted">Enter your work email and password to open the underwriting intake and triage workbench.</p>
+    {% if error %}
+    <div class="flash flash-err">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/auth/login">
+      <label>Email address
+        <input type="email" name="email" required placeholder="name@tarnfield.example" autocomplete="username" />
+      </label>
+      <label>Password
+        <input type="password" name="password" required placeholder="Enter your password" autocomplete="current-password" />
+      </label>
+      <button type="submit">Sign in</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>
+      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+        <circle cx="9" cy="7" r="4"/>
+        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+      </svg>
+      Demo Accounts &amp; Roles
+      <span class="info-tip tip-left" tabindex="0" aria-label="About demo accounts" data-tip="Each account has different permissions so you can see how assistants, underwriters, senior reviewers, leadership, compliance, and operations work together.">?</span>
+    </h3>
+    <p class="muted">Hover over the <strong>?</strong> icon next to any role to see what it can do. Passwords are stored securely outside Git.</p>
+    <table>
+      <thead><tr><th>Email</th><th>Role</th></tr></thead>
+      <tbody>
+        {% for u in demo_users %}
+        <tr>
+          <td class="mono">{{ u.email }}</td>
+          <td>
+            <span class="badge badge-info">{{ u.role|role_label }}</span>
+            <span class="info-tip tip-left" tabindex="0" aria-label="About {{ u.role|role_label }}" data-tip="{{ u.role|role_help }}">?</span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

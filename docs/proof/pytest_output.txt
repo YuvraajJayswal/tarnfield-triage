@@ -1,0 +1,36 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-8.4.2, pluggy-1.7.0 -- /home/antigravity/YuvraajJayswal/tarnfield-traige/.venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/antigravity/YuvraajJayswal/tarnfield-traige
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.17.0
+collecting ... collected 19 items
+
+tests/test_domain.py::TestConfigAndSchemas::test_gemini_flat_schemas_have_no_refs_defs_or_unions PASSED [  5%]
+tests/test_domain.py::TestConfigAndSchemas::test_normalize_database_url PASSED [ 10%]
+tests/test_domain.py::TestAppetiteEngine::test_claims_boundaries PASSED  [ 15%]
+tests/test_domain.py::TestAppetiteEngine::test_clean_eligible_file PASSED [ 21%]
+tests/test_domain.py::TestAppetiteEngine::test_multi_state_strictest_wins PASSED [ 26%]
+tests/test_domain.py::TestAppetiteEngine::test_year_built_boundaries PASSED [ 31%]
+tests/test_domain.py::TestRoutingAndOverrides::test_authority_tiers PASSED [ 36%]
+tests/test_domain.py::TestRoutingAndOverrides::test_batch_override_authority_check PASSED [ 42%]
+tests/test_domain.py::TestRoutingAndOverrides::test_open_file_cap_is_8_and_saturated_fallback PASSED [ 47%]
+tests/test_domain.py::TestCitationsDiscrepanciesAndDecisions::test_decision_guardrails PASSED [ 52%]
+tests/test_domain.py::TestCitationsDiscrepanciesAndDecisions::test_decline_reason_must_match_stored_rule_result PASSED [ 57%]
+tests/test_domain.py::TestCitationsDiscrepanciesAndDecisions::test_post_extraction_discrepancy_and_resolution_guard PASSED [ 63%]
+tests/test_domain.py::TestCitationsDiscrepanciesAndDecisions::test_verbatim_citation_check PASSED [ 68%]
+tests/test_domain.py::TestStateMachineAndWorkingDays::test_state_machine_rejects_escalation_self_transition PASSED [ 73%]
+tests/test_domain.py::TestStateMachineAndWorkingDays::test_working_days_excludes_weekends_and_us_federal_holidays PASSED [ 78%]
+tests/test_integration.py::test_preprocessing_eval08_scanned_and_eval09_merged PASSED [ 84%]
+tests/test_integration.py::test_health_login_waking_and_rbac PASSED      [ 89%]
+tests/test_integration.py::test_sha256_dedup_discrepancy_guard_escalation_and_optimistic_lock PASSED [ 94%]
+tests/test_integration.py::test_batch_g0_override_authority_and_single_digest PASSED [100%]
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/starlette/testclient.py:40
+  /home/antigravity/YuvraajJayswal/tarnfield-traige/.venv/lib/python3.12/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 19 passed, 1 warning in 51.04s ========================

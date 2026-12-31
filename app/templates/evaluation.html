@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Accuracy Evaluation — Tarnfield Underwriting{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <h2 style="margin:0;">
+      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 20V10"/>
+        <path d="M18 20V4"/>
+        <path d="M6 20v-4"/>
+      </svg>
+      10-File Accuracy Evaluation
+      <span class="info-tip tip-right" tabindex="0" aria-label="About accuracy evaluation" data-tip="Runs the AI reader and rules engine on 10 sample submissions and compares the outputs to expected answers.">?</span>
+    </h2>
+    {% if user.role in ['ADMIN', 'CUO'] %}
+    <form method="post" action="/api/evaluation/run" style="margin:0;">
+      <button type="submit">Run Evaluation</button>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if run %}
+  <div class="grid-4" style="margin-top:14px;">
+    <div class="kpi">
+      <div class="label">
+        Overall Pass Rate
+        <span class="info-tip tip-right" tabindex="0" aria-label="About Overall Pass Rate" data-tip="How many of the 10 sample files passed every single check (fields, eligibility, routing, and conflicts).">?</span>
+      </div>
+      <div class="value">{{ run.passed_cases }} / {{ run.total_cases }}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">
+        Field Extraction Accuracy
+        <span class="info-tip" tabindex="0" aria-label="About Field Accuracy" data-tip="Share of expected fields (name, class, insured value, year built, dates) extracted accurately from the sample files.">?</span>
+      </div>
+      <div class="value">{{ run.field_accuracy_pct }}%</div>
+    </div>
+    <div class="kpi">
+      <div class="label">
+        Eligibility Accuracy
+        <span class="info-tip" tabindex="0" aria-label="About Eligibility Accuracy" data-tip="How often the rule engine matched the expected outcome: Eligible, Needs Senior Review, or Outside Guidelines.">?</span>
+      </div>
+      <div class="value">{{ run.appetite_accuracy_pct }}%</div>
+    </div>
+    <div class="kpi">
+      <div class="label">
+        Routing Accuracy
+        <span class="info-tip tip-left" tabindex="0" aria-label="About Routing Accuracy" data-tip="How often the file was routed to the right underwriter authority level (Underwriter, Senior Underwriter, or CUO).">?</span>
+      </div>
+      <div class="value">{{ run.routing_accuracy_pct }}%</div>
+    </div>
+  </div>
+  <p class="muted" style="margin-top:-6px;">
+    Conflict &amp; Missing-Info Detection: <strong>{{ run.discrepancy_accuracy_pct }}%</strong>
+    <span class="info-tip" tabindex="0" aria-label="About conflict detection" data-tip="Measures whether conflicting figures across documents and missing required fields (like building year) were caught correctly.">?</span>
+    &middot; AI Model: <strong>{{ run.model_name|model_label }}</strong>
+    &middot; Eligibility Guide: <strong>{{ run.appetite_guide_version }}</strong>
+  </p>
+  <p style="font-style:italic; font-weight:600; color:#334e68; background:#f0f4f8; padding:8px 12px; border-radius:6px; border:1px solid #d8dee6;">
+    Evaluation set authored by the team; not independent.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Case</th>
+        <th>Scenario</th>
+        <th>Fields %</th>
+        <th>Eligibility</th>
+        <th>Routing</th>
+        <th>Conflicts &amp; Missing</th>
+        <th>Result</th>
+        <th>Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in results %}
+      <tr>
+        <td class="mono">{{ r.case_id }}</td>
+        <td><strong>{{ r.case_name }}</strong></td>
+        <td>{{ r.field_score_pct }}%</td>
+        <td><span class="badge {% if r.appetite_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'Matched' if r.appetite_match else 'Mismatch' }}</span></td>
+        <td><span class="badge {% if r.routing_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'Matched' if r.routing_match else 'Mismatch' }}</span></td>
+        <td><span class="badge {% if r.discrepancy_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'Matched' if r.discrepancy_match else 'Mismatch' }}</span></td>
+        <td><span class="badge {% if r.overall_pass %}badge-ok{% else %}badge-bad{% endif %}">{{ 'Passed' if r.overall_pass else 'Failed' }}</span></td>
+        <td class="muted">{{ r.diff_notes or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="font-style:italic; font-weight:600; color:#334e68; background:#f0f4f8; padding:8px 12px; border-radius:6px; border:1px solid #d8dee6;">
+    Evaluation set authored by the team; not independent.
+  </p>
+  <p class="muted">No evaluation run has been saved yet. Click <strong>Run Evaluation</strong> to test the 10 sample files.</p>
+  {% endif %}
+</div>
+{% endblock %}

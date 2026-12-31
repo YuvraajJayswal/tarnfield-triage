@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Notifications — Tarnfield Underwriting{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <h2 style="margin:0;">
+      <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+        <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+      </svg>
+      My Notifications
+      <span class="info-tip tip-right" tabindex="0" aria-label="About notifications" data-tip="Each notification here is paired with a simulated email copy stored in the Email Outbox. You only see notifications addressed to you.">?</span>
+    </h2>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <a class="btn {% if active_filter == 'all' %}{% else %}btn-secondary{% endif %} btn-sm" href="/notifications?filter=all">All</a>
+      <a class="btn {% if active_filter == 'unread' %}{% else %}btn-secondary{% endif %} btn-sm" href="/notifications?filter=unread">Unread</a>
+      <button class="btn-secondary btn-sm" type="button" onclick="markAllRead()">Mark all read</button>
+    </div>
+  </div>
+  <p class="muted">You only see your own alerts. Real external emails are disabled in demo mode.</p>
+
+  <table>
+    <thead><tr><th>Status</th><th>Type</th><th>Message</th><th>Received</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for n in items %}
+      <tr style="{% if not n.read_at %}background:#eef4fb;{% endif %}">
+        <td>
+          {% if n.read_at %}<span class="badge">Read</span>{% else %}<span class="badge badge-info">Unread</span>{% endif %}
+        </td>
+        <td><span class="badge">{{ n.kind|notif_kind_label }}</span></td>
+        <td>
+          <strong><a href="{{ n.link or '/dashboard' }}">{{ n.title }}</a></strong>
+          <div class="muted" style="white-space:pre-line; margin-top:4px;">{{ n.body|humanize_text }}</div>
+        </td>
+        <td style="white-space:nowrap;">{{ n.created_at|fmt_datetime }}</td>
+        <td>
+          {% if not n.read_at %}
+          <button class="btn-secondary btn-sm" type="button" onclick="markOneRead('{{ n.id }}')">Mark read</button>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">You are all caught up — no notifications found.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<script>
+  async function markOneRead(id) {
+    const r = await window.tarnfieldFetch("/api/notifications/" + id + "/read", { method: "POST" });
+    if (r.ok) location.reload();
+  }
+  async function markAllRead() {
+    const r = await window.tarnfieldFetch("/api/notifications/read-all", { method: "POST" });
+    if (r.ok) location.reload();
+  }
+</script>
+{% endblock %}

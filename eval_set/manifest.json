@@ -1,0 +1,250 @@
+[
+  {
+    "case_id": "EVAL-01",
+    "case_name": "Clean file",
+    "files": [
+      "app.pdf",
+      "sov.xlsx",
+      "claims.pdf",
+      "cover.pdf"
+    ],
+    "broker_name": "Northstar Commercial Brokers",
+    "broker_email": "submissions@northstar.example",
+    "subject": "New Submission: Buckeye Precision Machining",
+    "expected": {
+      "insured_name": "Buckeye Precision Machining",
+      "canonical_business_class": "LIGHT_MANUFACTURING",
+      "total_insured_value_usd": 4500000,
+      "effective_date": "2027-02-01",
+      "earliest_year_built": 1998,
+      "locations_count": 1,
+      "appetite_result": "ELIGIBLE",
+      "recommended_action": "QUOTE",
+      "authority_tier": "UNDERWRITER",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": false
+    }
+  },
+  {
+    "case_id": "EVAL-02",
+    "case_name": "Missing earliest_year_built",
+    "files": [
+      "app.pdf",
+      "sov.xlsx",
+      "claims.pdf"
+    ],
+    "broker_name": "Harbor City Risk Partners",
+    "broker_email": "intake@harborcity.example",
+    "subject": "Submission: Great Lakes Office Park",
+    "expected": {
+      "insured_name": "Great Lakes Office Park",
+      "canonical_business_class": "OFFICES",
+      "total_insured_value_usd": 6200000,
+      "effective_date": "2027-02-10",
+      "earliest_year_built": null,
+      "locations_count": 1,
+      "appetite_result": "ELIGIBLE",
+      "recommended_action": "REQUEST_INFO",
+      "authority_tier": "UNDERWRITER",
+      "expect_missing_year_built": true,
+      "expect_discrepancy": false
+    }
+  },
+  {
+    "case_id": "EVAL-03",
+    "case_name": "Contradictory cover note TIV",
+    "files": [
+      "cover.pdf",
+      "app.pdf",
+      "sov.xlsx"
+    ],
+    "broker_name": "Midwest Brokerage Group",
+    "broker_email": "mw@midwestbroker.example",
+    "subject": "Submission: Hoosier Retail Group",
+    "expected": {
+      "insured_name": "Hoosier Retail Group",
+      "canonical_business_class": "RETAIL",
+      "total_insured_value_usd": 12400000,
+      "effective_date": "2027-03-01",
+      "earliest_year_built": 2004,
+      "locations_count": 2,
+      "appetite_result": "ELIGIBLE",
+      "recommended_action": "REQUEST_INFO",
+      "authority_tier": "SENIOR_UNDERWRITER",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": true
+    }
+  },
+  {
+    "case_id": "EVAL-04",
+    "case_name": "Outside appetite class",
+    "files": [
+      "app.pdf",
+      "sov.xlsx"
+    ],
+    "broker_name": "Liberty Lines Agency",
+    "broker_email": "lines@libertyagency.example",
+    "subject": "Submission: Keystone Pyrotechnics LLC",
+    "expected": {
+      "insured_name": "Keystone Pyrotechnics LLC",
+      "canonical_business_class": "FIREWORKS_EXPLOSIVES",
+      "total_insured_value_usd": 3000000,
+      "effective_date": "2027-02-15",
+      "earliest_year_built": 2010,
+      "locations_count": 1,
+      "appetite_result": "OUTSIDE_APPETITE",
+      "recommended_action": "DECLINE",
+      "authority_tier": "UNDERWRITER",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": false
+    }
+  },
+  {
+    "case_id": "EVAL-05",
+    "case_name": "Refer by state (FL)",
+    "files": [
+      "app.pdf",
+      "sov.xlsx",
+      "claims.pdf"
+    ],
+    "broker_name": "Atlantic Specialty Brokers",
+    "broker_email": "fl@atlanticspecialty.example",
+    "subject": "Submission: Suncoast Printing Co",
+    "expected": {
+      "insured_name": "Suncoast Printing Co",
+      "canonical_business_class": "COMMERCIAL_PRINTING",
+      "total_insured_value_usd": 5800000,
+      "effective_date": "2027-03-01",
+      "earliest_year_built": 2001,
+      "locations_count": 1,
+      "appetite_result": "REFER",
+      "recommended_action": "REFER",
+      "authority_tier": "SENIOR_UNDERWRITER",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": false
+    }
+  },
+  {
+    "case_id": "EVAL-06",
+    "case_name": "Above $50M (CUO)",
+    "files": [
+      "app.pdf",
+      "sov.xlsx",
+      "claims.pdf"
+    ],
+    "broker_name": "Great Plains Risk Advisors",
+    "broker_email": "large@greatplains.example",
+    "subject": "Submission: Midwest Logistics Hubs Inc ($68M)",
+    "expected": {
+      "insured_name": "Midwest Logistics Hubs Inc",
+      "canonical_business_class": "NON_HAZARDOUS_WAREHOUSING",
+      "total_insured_value_usd": 68000000,
+      "effective_date": "2027-04-01",
+      "earliest_year_built": 2012,
+      "locations_count": 4,
+      "appetite_result": "ELIGIBLE",
+      "recommended_action": "QUOTE",
+      "authority_tier": "CUO",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": false
+    }
+  },
+  {
+    "case_id": "EVAL-07",
+    "case_name": "$10M-$50M Senior UW (small claim)",
+    "files": [
+      "app.pdf",
+      "sov.xlsx",
+      "claims.pdf"
+    ],
+    "broker_name": "Keystone Commercial Insurance",
+    "broker_email": "kc@keystoneins.example",
+    "subject": "Submission: Allegheny Light Metals ($24.5M)",
+    "expected": {
+      "insured_name": "Allegheny Light Metals",
+      "canonical_business_class": "LIGHT_MANUFACTURING",
+      "total_insured_value_usd": 24500000,
+      "effective_date": "2027-03-15",
+      "earliest_year_built": 1985,
+      "locations_count": 1,
+      "appetite_result": "ELIGIBLE",
+      "recommended_action": "QUOTE",
+      "authority_tier": "SENIOR_UNDERWRITER",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": false
+    }
+  },
+  {
+    "case_id": "EVAL-08",
+    "case_name": "Scanned-looking PDF",
+    "files": [
+      "scanned_app.pdf",
+      "sov.xlsx"
+    ],
+    "broker_name": "Lake Erie Risk Solutions",
+    "broker_email": "eri@lakeerierisk.example",
+    "subject": "Submission: Lakefront Bookbinders (Scanned)",
+    "expected": {
+      "insured_name": "Lakefront Bookbinders",
+      "canonical_business_class": "COMMERCIAL_PRINTING",
+      "total_insured_value_usd": 3200000,
+      "effective_date": "2027-02-20",
+      "earliest_year_built": 1992,
+      "locations_count": 1,
+      "appetite_result": "ELIGIBLE",
+      "recommended_action": "QUOTE",
+      "authority_tier": "UNDERWRITER",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": false
+    }
+  },
+  {
+    "case_id": "EVAL-09",
+    "case_name": "Merged-header spreadsheet",
+    "files": [
+      "app.pdf",
+      "merged_sov.xlsx"
+    ],
+    "broker_name": "Heartland Insurance Group",
+    "broker_email": "heartland@heartlandins.example",
+    "subject": "Submission: Prairie Storage Partners",
+    "expected": {
+      "insured_name": "Prairie Storage Partners",
+      "canonical_business_class": "NON_HAZARDOUS_WAREHOUSING",
+      "total_insured_value_usd": 8900000,
+      "effective_date": "2027-03-05",
+      "earliest_year_built": 2005,
+      "locations_count": 3,
+      "appetite_result": "ELIGIBLE",
+      "recommended_action": "QUOTE",
+      "authority_tier": "UNDERWRITER",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": false
+    }
+  },
+  {
+    "case_id": "EVAL-10",
+    "case_name": "Appetite exception (multiple triggers)",
+    "files": [
+      "app.pdf",
+      "sov.xlsx",
+      "claims.pdf"
+    ],
+    "broker_name": "Ohio River Commercial Brokers",
+    "broker_email": "ohioriver@orcb.example",
+    "subject": "Submission: Harborview Bistro Group",
+    "expected": {
+      "insured_name": "Harborview Bistro Group",
+      "canonical_business_class": "RESTAURANTS_HOSPITALITY",
+      "total_insured_value_usd": 4100000,
+      "effective_date": "2027-02-28",
+      "earliest_year_built": 1954,
+      "locations_count": 1,
+      "appetite_result": "REFER",
+      "recommended_action": "REFER",
+      "authority_tier": "SENIOR_UNDERWRITER",
+      "expect_missing_year_built": false,
+      "expect_discrepancy": false
+    }
+  }
+]
