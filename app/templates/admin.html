@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Admin Console — Tarnfield Triage{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 12px; font-size:20px;">Operations &amp; Admin Console</h1>
+{% if msg %}<div class="flash flash-ok">{{ msg }}</div>{% endif %}
+
+<div class="card">
+  <h3>Demo Batch, Inbox &amp; Broker SLA Controls
+    <span class="badge badge-warn">Email intake: Outbox-only (EMAIL_ENABLED=false)</span>
+  </h3>
+  <p class="muted">Seeded Postgres intake inbox: <strong>{{ inbox_count }}</strong> message(s) &middot; Outbox entries: <strong>{{ outbox_count }}</strong></p>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    {% if user.role == 'ADMIN' %}
+    <form method="post" action="/api/admin/inbox/seed" style="margin:0;">
+      <button class="btn-secondary" type="submit">Seed 10 Eval Files into Inbox</button>
+    </form>
+    <form method="post" action="/api/admin/batches/run" style="margin:0;">
+      <button type="submit">Run Nightly Batch Now</button>
+    </form>
+    <form method="post" action="/api/admin/sla-check" style="margin:0;">
+      <button class="btn-secondary" type="submit">Run SLA Check Now</button>
+    </form>
+    <a class="btn btn-secondary" href="/admin/outbox">View Outbox</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if pending_batch %}
+<div class="card" style="border-color:#90b4e8;">
+  <h3>Gate G0: Batch Assignment Approval (<span class="mono">{{ pending_batch.id }}</span>)</h3>
+  <p class="muted">Any override below enforces the same authority-tier check as single assignment and is logged in <code>audit_events</code>. Approval sends 1 digest notification + outbox row per underwriter.</p>
+  <form method="post" action="/api/admin/batches/{{ pending_batch.id }}/approve-assignments">
+    <input type="hidden" name="expected_version" value="{{ pending_batch.version }}" />
+    <table>
+      <thead><tr><th>Submission</th><th>Authority</th><th>Proposed / Pool Status</th><th>Override Assignee</th></tr></thead>
+      <tbody>
+        {% for sub in pending_subs %}
+        <tr>
+          <td><a class="mono" href="/submissions/{{ sub.id }}">{{ sub.reference_code }}</a></td>
+          <td><span class="badge">{{ sub.required_authority_level or 'MANUAL' }}</span></td>
+          <td>{% if sub.pool_saturated_at_proposal %}<span class="badge badge-warn">Pool Saturated</span>{% else %}Round-Robin{% endif %}</td>
+          <td>
+            <select name="override_{{ sub.id }}" style="margin:0;">
+              <option value="">Keep proposed</option>
+              {% for uw in uw_users %}
+              <option value="{{ uw.id }}" {% if sub.proposed_assignee_id == uw.id %}selected{% endif %}>{{ uw.full_name }} ({{ uw.role }})</option>
+              {% endfor %}
+            </select>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <button type="submit" style="margin-top:12px;">Approve Batch Assignments (G0)</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <h3>Batch Run History</h3>
+  <table>
+    <thead><tr><th>Started (UTC)</th><th>Trigger</th><th>Status</th><th>Scanned</th><th>Deduped</th><th>Created</th><th>Failed</th><th>Reminders</th><th>Closed</th></tr></thead>
+    <tbody>
+      {% for b in batches %}
+      <tr>
+        <td class="mono">{{ b.started_at.strftime('%Y-%m-%d %H:%M') if b.started_at else '' }}</td>
+        <td>{{ b.trigger_source }}</td>
+        <td><span class="badge">{{ b.status }}</span></td>
+        <td>{{ b.emails_scanned }}</td>
+        <td>{{ b.emails_deduped }}</td>
+        <td>{{ b.submissions_created }}</td>
+        <td>{{ b.submissions_failed }}</td>
+        <td>{{ b.broker_reminders_logged }}</td>
+        <td>{{ b.broker_auto_closed }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" class="muted">No batch runs recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if user.role == 'ADMIN' %}
+<div class="grid-2">
+  <div class="card">
+    <h3>Active Appetite Guide Version</h3>
+    <table>
+      <thead><tr><th>Version</th><th>Name</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for g in guides %}
+        <tr>
+          <td class="mono">{{ g.version }}</td>
+          <td>{{ g.name }}</td>
+          <td>{% if g.is_active %}<span class="badge badge-ok">ACTIVE</span>{% else %}<span class="badge">Inactive</span>{% endif %}</td>
+          <td>
+            {% if not g.is_active %}
+            <form method="post" action="/api/admin/appetite-guides/{{ g.version }}/activate" style="margin:0;">
+              <button class="btn-secondary btn-sm" type="submit">Activate</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Users, Roles &amp; Round-Robin Pool</h3>
+    <table>
+      <thead><tr><th>User</th><th>Role / Active / Pool</th></tr></thead>
+      <tbody>
+        {% for u in users %}
+        <tr>
+          <td><strong>{{ u.full_name }}</strong><br /><span class="mono muted">{{ u.email }}</span></td>
+          <td>
+            <form method="post" action="/api/admin/users/{{ u.id }}" style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:0;">
+              <select name="role" style="width:auto; margin:0;">
+                {% for r in all_roles %}<option value="{{ r }}" {% if r == u.role %}selected{% endif %}>{{ r }}</option>{% endfor %}
+              </select>
+              <label style="display:inline-flex; gap:4px; align-items:center; margin:0;"><input style="width:auto; margin:0;" type="checkbox" name="is_active" value="true" {% if u.is_active %}checked{% endif %} /> Active</label>
+              <label style="display:inline-flex; gap:4px; align-items:center; margin:0;"><input style="width:auto; margin:0;" type="checkbox" name="in_round_robin_pool" value="true" {% if u.in_round_robin_pool %}checked{% endif %} /> Pool</label>
+              <button class="btn-secondary btn-sm" type="submit">Save</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

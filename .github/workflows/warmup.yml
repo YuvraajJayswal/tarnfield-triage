@@ -1,0 +1,17 @@
+name: Cold-Start Warm-Up (1-2 Jan 2027)
+
+on:
+  schedule:
+    # Every 10 minutes on 1 and 2 January
+    - cron: '*/10 * 1-2 1 *'
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /health
+        env:
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+        run: |
+          curl -fsS --max-time 90 "$APP_BASE_URL/health"

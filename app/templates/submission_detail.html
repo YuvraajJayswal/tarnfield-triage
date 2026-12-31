@@ -1,0 +1,419 @@
+{% extends "base.html" %}
+{% block title %}{{ sub.reference_code }} — Tarnfield Workbench{% endblock %}
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+  <div>
+    <h1 style="margin:0; font-size:20px;">
+      <span class="mono">{{ sub.reference_code }}</span>
+      {% if ext and ext.insured_name %}&mdash; {{ ext.insured_name }}{% endif %}
+    </h1>
+    <div class="muted">
+      Status: <span class="badge badge-info">{{ sub.status }}</span>
+      &middot; Version: <span class="mono">v{{ sub.version }}</span>
+      &middot; Source: {{ sub.source }}
+      &middot; Required Authority: <span class="badge">{{ sub.required_authority_level or 'MANUAL' }}</span>
+      {% if sub.pool_saturated_at_proposal %}<span class="badge badge-warn">Pool Saturated (Cap {{ open_file_cap }})</span>{% endif %}
+    </div>
+  </div>
+  <a class="btn btn-secondary btn-sm" href="/dashboard">&larr; Dashboard</a>
+</div>
+
+{% if msg %}<div class="flash flash-ok">{{ msg }}</div>{% endif %}
+{% if err %}<div class="flash flash-err">{{ err }}</div>{% endif %}
+
+<div class="gates">
+  {% for g, label in [
+    ('G0_ASSIGNMENT','G0 Assign'),
+    ('G1_EXTRACTION','G1 Extraction'),
+    ('G2_APPETITE','G2 Appetite'),
+    ('G3_BROKER_REQUEST','G3 Broker (Sim)'),
+    ('G4_DECISION','G4 Decision'),
+    ('G5_POLICY_STUB','G5 Policy Stub'),
+  ] %}
+  <div class="gate-step {% if g in approved_gates %}done{% endif %}">
+    {% if g in approved_gates %}&#10003; {% endif %}{{ label }}
+  </div>
+  {% endfor %}
+</div>
+
+{% if sub.status == 'EXTRACTION_FAILED' %}
+<div class="card" style="border-color:#e6a3a3;">
+  <h3>Extraction Failed {% if sub.extraction_failure_reason %}<span class="badge badge-bad">{{ sub.extraction_failure_reason }}</span>{% endif %}</h3>
+  <p class="muted">Files are preserved in Postgres. Retry AI extraction or enter fields manually below.</p>
+  {% if user.role != 'COMPLIANCE' %}
+  <form method="post" action="/api/submissions/{{ sub.id }}/retry-extraction" style="margin-bottom:16px;">
+    <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+    <button type="submit">Retry Extraction</button>
+  </form>
+  <form method="post" action="/api/submissions/{{ sub.id }}/manual-extraction">
+    <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+    <div class="grid-2">
+      <label>Insured Name <input type="text" name="insured_name" /></label>
+      <label>Business Class
+        <select name="canonical_business_class">
+          <option value="">-- Select --</option>
+          {% for c in business_classes %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Total Insured Value (USD) <input type="number" step="0.01" name="total_insured_value_usd" /></label>
+      <label>Earliest Year Built <input type="number" name="earliest_year_built" /></label>
+      <label>Effective Date <input type="date" name="effective_date" /></label>
+      <label>Business Description <input type="text" name="business_description" /></label>
+    </div>
+    <button type="submit">Save Manual Extraction Fallback</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Source Files (Postgres BYTEA + SHA-256)</h3>
+    <table>
+      <thead><tr><th>File</th><th>Category</th><th>SHA-256</th></tr></thead>
+      <tbody>
+        {% for f in files %}
+        <tr>
+          <td>
+            <a href="/api/submissions/{{ sub.id }}/files/{{ f.id }}">{{ f.filename }}</a>
+            {% if f.is_scanned_pdf %}<span class="badge badge-warn">Scanned</span>{% endif %}
+          </td>
+          <td>{{ f.doc_category }}</td>
+          <td class="mono">{{ f.sha256_hash[:16] }}&hellip;</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="muted">No files attached.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Assignment &amp; Gate G0</h3>
+    {% set proposed = users_map.get(sub.proposed_assignee_id) %}
+    {% set assigned = users_map.get(sub.assigned_to_user_id) %}
+    <p>
+      Proposed: <strong>{{ proposed.full_name if proposed else 'Manual pick required' }}</strong><br />
+      Assigned: <strong>{{ assigned.full_name if assigned else 'Unassigned' }}</strong>
+      {% if sub.escalation_level > 0 %}<span class="badge badge-warn">Escalation Level {{ sub.escalation_level }}</span>{% endif %}
+    </p>
+    {% if sub.status == 'ASSIGNMENT_PENDING' and user.role in ['ASSISTANT','SENIOR_UNDERWRITER','CUO','ADMIN'] %}
+    <form method="post" action="/api/submissions/{{ sub.id }}/gates/assign">
+      <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+      <label>Override Assignee (authority-checked)
+        <select name="override_assignee_id">
+          <option value="">Keep proposed ({{ proposed.full_name if proposed else 'select below' }})</option>
+          {% for uw in uw_users %}
+          <option value="{{ uw.id }}">{{ uw.full_name }} ({{ uw.role }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit">Approve Assignment (G0)</button>
+    </form>
+    {% elif user.role != 'COMPLIANCE' and sub.status not in ['DECIDED_QUOTED','DECIDED_DECLINED','DECIDED_REFERRED','CLOSED_INCOMPLETE'] %}
+    <form method="post" action="/api/submissions/{{ sub.id }}/reassign" style="display:flex; gap:8px; align-items:flex-end;">
+      <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+      <label style="flex:1; margin:0;">Reassign To
+        <select name="target_user_id">
+          <option value="NEXT_AVAILABLE">Next Available (Round-Robin Cap {{ open_file_cap }})</option>
+          {% for uw in uw_users %}
+          <option value="{{ uw.id }}">{{ uw.full_name }} ({{ uw.role }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="btn-secondary" type="submit">Reassign</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if ext %}
+<div class="card">
+  <h3>Extracted Fields, Citations &amp; Gate G1
+    <span class="badge">{{ ext.source_type }} v{{ ext.version }}</span>
+    <span class="badge">{{ ext.model_name }}</span>
+  </h3>
+
+  {% if open_discs %}
+  <div class="flash flash-err">
+    <strong>Open Discrepancies ({{ open_discs|length }}):</strong> Must be resolved with a note before leaving <code>EXTRACTION_REVIEW</code>.
+  </div>
+  {% endif %}
+
+  {% if ext.discrepancies_json %}
+  <h4>Discrepancies</h4>
+  <table>
+    <thead><tr><th>Field</th><th>Source A</th><th>Source B</th><th>Status / Resolution</th></tr></thead>
+    <tbody>
+      {% for d in ext.discrepancies_json %}
+      <tr>
+        <td class="mono">{{ d.field }}</td>
+        <td>{{ d.source_a }}: <strong>{{ d.value_a }}</strong></td>
+        <td>{{ d.source_b }}: <strong>{{ d.value_b }}</strong></td>
+        <td>
+          {% if d.status == 'RESOLVED' %}
+          <span class="badge badge-ok">RESOLVED</span> {{ d.resolved_value }} &mdash; <em>{{ d.resolution_note }}</em>
+          {% elif user.role in ['ASSISTANT','UNDERWRITER','SENIOR_UNDERWRITER','CUO'] and sub.status == 'EXTRACTION_REVIEW' %}
+          <form method="post" action="/api/submissions/{{ sub.id }}/discrepancies/resolve">
+            <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+            <input type="hidden" name="index" value="{{ loop.index0 }}" />
+            <input type="text" name="chosen_value" required placeholder="Chosen/corrected value" value="{{ d.value_b }}" />
+            <input type="text" name="note" required placeholder="Required resolution note" />
+            <button class="btn-sm" type="submit" style="margin-top:4px;">Resolve Discrepancy</button>
+          </form>
+          {% else %}
+          <span class="badge badge-bad">OPEN</span> {{ d.note }}
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h4>Core Fields &amp; Verbatim Citation Verification</h4>
+  <table>
+    <thead><tr><th>Field</th><th>Value</th><th>Citation (Source / Location / Quote)</th><th>Verification</th></tr></thead>
+    <tbody>
+      {% for fname, val in [
+        ('insured_name', ext.insured_name),
+        ('canonical_business_class', ext.canonical_business_class),
+        ('total_insured_value_usd', ("${:,.2f}".format(ext.total_insured_value_usd) if ext.total_insured_value_usd is not none else None)),
+        ('effective_date', (ext.effective_date.isoformat() if ext.effective_date else None)),
+        ('earliest_year_built', ext.earliest_year_built),
+      ] %}
+      {% set cit = (ext.citations_json or {}).get(fname, {}) %}
+      <tr>
+        <td class="mono">{{ fname }}</td>
+        <td><strong>{{ val if val is not none else 'MISSING' }}</strong></td>
+        <td>
+          {% if cit %}
+          <span class="mono">{{ cit.get('filename') or '?' }} {{ cit.get('location') or '' }}</span><br />
+          <span class="muted">&ldquo;{{ cit.get('quote') or '' }}&rdquo;</span>
+          {% else %}<span class="muted">—</span>{% endif %}
+        </td>
+        <td>
+          {% if cit.get('status') == 'VERIFIED' %}
+          <span class="badge badge-ok">VERIFIED</span>
+          {% elif cit.get('status') == 'UNVERIFIED_CITATION' %}
+          <span class="badge badge-warn">UNVERIFIED_CITATION</span>
+          {% else %}<span class="muted">—</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% if ext.locations %}
+  <h4>Schedule of Locations &amp; Values (SOV)</h4>
+  <table>
+    <thead><tr><th>#</th><th>Address</th><th>State</th><th>Building</th><th>Contents</th><th>BI</th><th>Total</th><th>Year Built</th><th>Citation</th></tr></thead>
+    <tbody>
+      {% for loc in ext.locations %}
+      <tr>
+        <td>{{ loc.location_number }}</td>
+        <td>{{ loc.address or '—' }}</td>
+        <td class="mono">{{ loc.state_code or '—' }}</td>
+        <td>{% if loc.building_value_usd is not none %}${{ "{:,.0f}".format(loc.building_value_usd) }}{% else %}—{% endif %}</td>
+        <td>{% if loc.contents_value_usd is not none %}${{ "{:,.0f}".format(loc.contents_value_usd) }}{% else %}—{% endif %}</td>
+        <td>{% if loc.bi_value_usd is not none %}${{ "{:,.0f}".format(loc.bi_value_usd) }}{% else %}—{% endif %}</td>
+        <td>{% if loc.total_location_value_usd is not none %}${{ "{:,.0f}".format(loc.total_location_value_usd) }}{% else %}—{% endif %}</td>
+        <td>{{ loc.year_built if loc.year_built is not none else 'MISSING' }}</td>
+        <td class="mono muted">{{ loc.citation_ref or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h4>Claims (<code>claims_json</code>)</h4>
+  {% if ext.claims_json %}
+  <table>
+    <thead><tr><th>Loss Date</th><th>Amount (USD)</th><th>Status</th><th>Description</th></tr></thead>
+    <tbody>
+      {% for c in ext.claims_json %}
+      <tr>
+        <td class="mono">{{ c.loss_date or '—' }}</td>
+        <td>{% if c.amount_usd is not none %}${{ "{:,.2f}".format(c.amount_usd) }}{% else %}—{% endif %}</td>
+        <td>{{ c.status or '—' }}</td>
+        <td>{{ c.description or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No claims reported.</p>{% endif %}
+
+  {% if sub.status == 'EXTRACTION_REVIEW' and user.role in ['ASSISTANT','UNDERWRITER','SENIOR_UNDERWRITER','CUO'] %}
+  <hr style="border:none; border-top:1px solid var(--border); margin:16px 0;" />
+  <form method="post" action="/api/submissions/{{ sub.id }}/gates/accept-extraction">
+    <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+    <div class="grid-2">
+      <label>Insured Name <input type="text" name="insured_name" value="{{ ext.insured_name or '' }}" /></label>
+      <label>Confirm Business Class (check citation above)
+        <select name="canonical_business_class">
+          {% for c in business_classes %}
+          <option value="{{ c }}" {% if c == ext.canonical_business_class %}selected{% endif %}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Total Insured Value (USD) <input type="number" step="0.01" name="total_insured_value_usd" value="{{ ext.total_insured_value_usd if ext.total_insured_value_usd is not none else '' }}" /></label>
+      <label>Earliest Year Built <input type="number" name="earliest_year_built" value="{{ ext.earliest_year_built if ext.earliest_year_built is not none else '' }}" /></label>
+      <label>Effective Date <input type="date" name="effective_date" value="{{ ext.effective_date.isoformat() if ext.effective_date else '' }}" /></label>
+      <label>Notes <input type="text" name="notes" placeholder="Optional verification note" /></label>
+    </div>
+    <button type="submit" {% if open_discs %}disabled{% endif %}>Approve Extraction (G1)</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if app_eval %}
+<div class="card">
+  <h3>Appetite Check (Deterministic Python Engine &mdash; Guide {{ app_eval.appetite_guide_version }}) &amp; Gate G2</h3>
+  <p>
+    Result:
+    <span class="badge {% if app_eval.result == 'ELIGIBLE' %}badge-ok{% elif app_eval.result == 'REFER' %}badge-warn{% else %}badge-bad{% endif %}">{{ app_eval.result }}</span>
+    &middot; Agent Recommendation: <strong>{{ app_eval.recommended_action }}</strong>
+  </p>
+  <p>{{ app_eval.rationale }}</p>
+  <table>
+    <thead><tr><th>Rule ID</th><th>Outcome</th><th>Evaluated Value</th><th>Rule Text</th><th>Citation</th></tr></thead>
+    <tbody>
+      {% for r in app_eval.rules_applied_json %}
+      <tr>
+        <td class="mono">{{ r.rule_id }}</td>
+        <td><span class="badge {% if r.outcome == 'ELIGIBLE' %}badge-ok{% elif r.outcome == 'REFER' %}badge-warn{% elif r.outcome == 'OUTSIDE_APPETITE' %}badge-bad{% else %}badge-info{% endif %}">{{ r.outcome }}</span></td>
+        <td>{{ r.evaluated_value }}</td>
+        <td>{{ r.rule_text }}</td>
+        <td class="mono muted">{{ r.citation or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if sub.status == 'APPETITE_REVIEW' and user.role in ['ASSISTANT','UNDERWRITER','SENIOR_UNDERWRITER','CUO'] %}
+  <form method="post" action="/api/submissions/{{ sub.id }}/gates/accept-appetite" style="margin-top:12px;">
+    <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+    <label>Notes <input type="text" name="notes" placeholder="Optional appetite sign-off note" /></label>
+    <button type="submit">Approve Appetite Result (G2)</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if comp %}
+<div class="card">
+  <h3>Completeness Check &amp; Gate G3 (Simulated Broker Request)</h3>
+  <p>
+    Complete: <strong>{{ 'Yes' if comp.is_complete else 'No' }}</strong>
+    &middot; Blocks Quote: <strong>{{ 'Yes' if comp.blocks_quote else 'No' }}</strong>
+    <span class="badge badge-warn">Simulated: Logged only, never emailed externally</span>
+  </p>
+  {% if comp.gaps_json %}
+  <ul>
+    {% for g in comp.gaps_json %}
+    <li><span class="badge {% if g.severity == 'BLOCKING' %}badge-bad{% else %}badge-warn{% endif %}">{{ g.severity }}</span> <strong>{{ g.field }}</strong>: {{ g.reason }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if sub.status == 'READY_FOR_DECISION' and user.role in ['ASSISTANT','UNDERWRITER','SENIOR_UNDERWRITER','CUO'] %}
+  <form method="post" action="/api/submissions/{{ sub.id }}/gates/send-broker-request">
+    <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+    <label>Subject <input type="text" name="subject" required value="{{ comp.draft_subject }}" /></label>
+    <label>Draft Body <textarea name="body" rows="5" required>{{ comp.draft_body }}</textarea></label>
+    <button class="btn-secondary" type="submit">Approve &amp; Log Broker Request (G3 Simulated)</button>
+  </form>
+  {% endif %}
+
+  {% if sub.status in ['WAITING_ON_BROKER', 'CLOSED_INCOMPLETE'] and user.role != 'COMPLIANCE' %}
+  <hr style="border:none; border-top:1px solid var(--border); margin:16px 0;" />
+  <h4>Record Broker Response / Upload Additional Docs</h4>
+  <form method="post" action="/api/submissions/{{ sub.id }}/broker-response" enctype="multipart/form-data">
+    <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+    <label>Broker Reply Text <textarea name="reply_text" rows="3" placeholder="Paste broker reply details..."></textarea></label>
+    <label>Additional Files (.pdf, .xlsx) <input type="file" name="files" multiple accept=".pdf,.xlsx" /></label>
+    <button type="submit">Record Broker Response &amp; Re-run Extraction</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Gate G4: Underwriting Decision</h3>
+    {% if sub.status in ['READY_FOR_DECISION', 'WAITING_ON_BROKER'] and user.role in ['UNDERWRITER','SENIOR_UNDERWRITER','CUO'] %}
+    <form method="post" action="/api/submissions/{{ sub.id }}/gates/decide">
+      <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+      <label>Decision
+        <select name="decision" required>
+          <option value="QUOTE">QUOTE (offer terms only)</option>
+          <option value="DECLINE">DECLINE (must match stored rule result)</option>
+          <option value="REFER">REFER (escalate / CUO terminal)</option>
+        </select>
+      </label>
+      <label>Decline Reason Code (required for DECLINE)
+        <select name="decline_reason_code">
+          <option value="">-- N/A --</option>
+          {% for code in decline_codes %}<option value="{{ code }}">{{ code }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Decision Note (required)
+        <textarea name="decision_note" rows="3" required placeholder="Offer terms summary, decline rationale, or referral note..."></textarea>
+      </label>
+      <label>Override Reason (required min 15 chars if overriding recommendation/appetite)
+        <input type="text" name="override_reason" placeholder="Written rationale when overriding agent recommendation" />
+      </label>
+      <button type="submit">Submit Decision (G4)</button>
+    </form>
+    {% else %}
+    <p class="muted">Decision form available to authorized Underwriters/Senior/CUO in <code>READY_FOR_DECISION</code> (or rule-matched <code>DECLINE</code> while waiting).</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h3>Gate G5: Policy-System Stub <span class="badge badge-warn">Simulated Stub</span></h3>
+    {% if stub %}
+    <p><strong>Written:</strong> <span class="mono">{{ stub.stub_reference_id }}</span> ({{ stub.decision }})</p>
+    <pre class="mono" style="background:#f8fafc; padding:10px; border-radius:6px; overflow:auto; max-height:200px;">{{ stub.payload_json }}</pre>
+    {% elif sub.status == 'POLICY_STUB_PENDING' and user.role in ['UNDERWRITER','SENIOR_UNDERWRITER','CUO'] %}
+    <p>A human decision exists in <code>audit_records</code>. Click below to write the idempotent stub record.</p>
+    <form method="post" action="/api/submissions/{{ sub.id }}/gates/write-policy-stub">
+      <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+      <button type="submit">Write to Policy Stub (G5)</button>
+    </form>
+    {% else %}
+    <p class="muted">Disabled until a finalizing human G4 decision exists in <code>audit_records</code>.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Broker Communications Log</h3>
+    {% for c in comms %}
+    <div style="border-bottom:1px solid #edf2f7; padding:8px 0;">
+      <span class="badge">{{ c.direction }}</span> <strong>{{ c.subject }}</strong>
+      <div class="muted" style="white-space:pre-line;">{{ c.body }}</div>
+    </div>
+    {% else %}<p class="muted">No broker communications logged.</p>{% endfor %}
+  </div>
+
+  <div class="card">
+    <h3>Audit History &amp; Events</h3>
+    {% for a in audits %}
+    <div style="border-bottom:1px solid #edf2f7; padding:8px 0;">
+      <span class="badge badge-info">G4 {{ a.decision }}</span>
+      {% if a.decline_reason_code %}<span class="badge badge-bad">{{ a.decline_reason_code }}</span>{% endif %}
+      {% if a.is_override %}<span class="badge badge-warn">OVERRIDE</span>{% endif %}
+      <span class="muted">{{ a.decided_by_email }}</span>
+      <div>{{ a.decision_note }}</div>
+    </div>
+    {% endfor %}
+    {% for ev in events %}
+    <div style="border-bottom:1px solid #edf2f7; padding:6px 0;" class="muted">
+      <span class="badge">{{ ev.event_type }}</span> {{ ev.actor_email or 'system' }} &mdash; <span class="mono">{{ ev.details_json }}</span>
+    </div>
+    {% endfor %}
+    {% if not audits and not events %}<p class="muted">No audit entries yet.</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

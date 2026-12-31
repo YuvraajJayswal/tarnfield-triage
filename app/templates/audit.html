@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Audit &amp; Compliance — Tarnfield Triage{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <h2 style="margin:0;">Append-Only Audit Ledger (<code>audit_records</code>)</h2>
+    <div style="display:flex; gap:8px;">
+      <a class="btn btn-secondary btn-sm" href="/api/audit/export.csv{% if sample_ids %}?ids={{ sample_ids }}{% endif %}">Export CSV</a>
+      <a class="btn btn-secondary btn-sm" href="/api/audit/export.json{% if sample_ids %}?ids={{ sample_ids }}{% endif %}">Export JSON</a>
+    </div>
+  </div>
+  <p class="muted">Protected by a Postgres <code>BEFORE UPDATE OR DELETE</code> trigger. Compliance role is read-only.</p>
+
+  <form method="get" action="/audit" style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:14px;">
+    <label style="margin:0; width:140px;">Random Sample N
+      <input type="number" name="sample_size" min="1" max="50" value="{{ sample_size or 10 }}" />
+    </label>
+    <label style="margin:0; width:140px;">Seed (optional)
+      <input type="number" name="seed" value="{{ seed if seed is not none else '' }}" />
+    </label>
+    <button type="submit">Draw Random Sample</button>
+    <a class="btn btn-secondary" href="/audit">Show All</a>
+  </form>
+
+  <table>
+    <thead><tr><th>Reference</th><th>Decision</th><th>Appetite</th><th>Guide</th><th>Override</th><th>Decided By</th><th>Timestamp (UTC)</th><th>Evidence</th></tr></thead>
+    <tbody>
+      {% for r in records %}
+      <tr>
+        <td><a class="mono" href="/submissions/{{ r.submission_id }}">{{ r.submission_reference }}</a></td>
+        <td>
+          <span class="badge {% if r.decision == 'QUOTE' %}badge-ok{% elif r.decision == 'DECLINE' %}badge-bad{% else %}badge-warn{% endif %}">{{ r.decision }}</span>
+          {% if r.decline_reason_code %}<br /><span class="muted mono">{{ r.decline_reason_code }}</span>{% endif %}
+        </td>
+        <td>{{ r.appetite_result }}</td>
+        <td class="mono">{{ r.appetite_guide_version }}</td>
+        <td>
+          {% if r.is_override %}<span class="badge badge-warn">YES</span><div class="muted">{{ r.override_reason }}</div>{% else %}No{% endif %}
+        </td>
+        <td>{{ r.decided_by_email }}<br /><span class="muted">{{ r.decided_by_role }}</span></td>
+        <td class="mono">{{ r.decided_at.strftime('%Y-%m-%d %H:%M') if r.decided_at else '' }}</td>
+        <td>
+          <details>
+            <summary style="cursor:pointer;">Inspect</summary>
+            <div class="mono" style="font-size:11px; max-width:340px; overflow:auto;">
+              <strong>Note:</strong> {{ r.decision_note }}<br />
+              <strong>Files:</strong> {{ r.source_files_snapshot_json }}<br />
+              <strong>Models:</strong> {{ r.agent_versions_json }}
+            </div>
+          </details>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" class="muted">No decisions recorded in <code>audit_records</code> yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

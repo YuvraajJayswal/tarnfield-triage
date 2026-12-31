@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — Tarnfield Triage{% endblock %}
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+  <h1 style="margin:0; font-size:20px;">Underwriting Triage Dashboard</h1>
+  {% if user.role != 'COMPLIANCE' %}
+  <a class="btn" href="/submissions/new">+ New Manual Submission</a>
+  {% endif %}
+</div>
+
+<div class="grid-4">
+  <div class="kpi"><div class="label">Pending G0</div><div class="value">{{ stage_counts.get('ASSIGNMENT_PENDING', 0) }}</div></div>
+  <div class="kpi"><div class="label">G1 Extraction Review</div><div class="value">{{ stage_counts.get('EXTRACTION_REVIEW', 0) }}</div></div>
+  <div class="kpi"><div class="label">G4 Ready for Decision</div><div class="value">{{ stage_counts.get('READY_FOR_DECISION', 0) }}</div></div>
+  <div class="kpi"><div class="label">Waiting on Broker</div><div class="value">{{ stage_counts.get('WAITING_ON_BROKER', 0) }}</div></div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Open Files per Underwriter (Cap: {{ open_file_cap }})</h3>
+    <table>
+      <thead><tr><th>Underwriter</th><th>Role</th><th>Open Files</th></tr></thead>
+      <tbody>
+        {% for name, role, cnt in open_by_uw %}
+        <tr>
+          <td>{{ name }}</td>
+          <td><span class="badge">{{ role }}</span></td>
+          <td>
+            <span class="badge {% if cnt >= open_file_cap %}badge-bad{% elif cnt > 0 %}badge-warn{% else %}badge-ok{% endif %}">{{ cnt }} / {{ open_file_cap }}</span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Average Time in Stage (minutes)</h3>
+    <table>
+      <thead><tr><th>Stage</th><th>Avg Minutes</th></tr></thead>
+      <tbody>
+        {% for st, mins in avg_stage_minutes.items() %}
+        <tr><td class="mono">{{ st }}</td><td>{{ mins }}</td></tr>
+        {% else %}
+        <tr><td colspan="2" class="muted">No completed stage transitions yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Files Waiting on Brokers (10-US-Working-Day SLA)</h3>
+  <table>
+    <thead><tr><th>Reference</th><th>Insured</th><th>Working Days Elapsed</th><th>SLA Indicator</th></tr></thead>
+    <tbody>
+      {% for r in waiting_rows %}
+      <tr>
+        <td><a class="mono" href="/submissions/{{ r.sub.id }}">{{ r.sub.reference_code }}</a></td>
+        <td>{{ r.insured_name or 'Unnamed' }}</td>
+        <td>{{ r.elapsed_wd if r.elapsed_wd is not none else 0 }}</td>
+        <td>
+          {% if (r.elapsed_wd or 0) >= 10 %}
+          <span class="badge badge-bad">Day 10+ (Close due)</span>
+          {% elif (r.elapsed_wd or 0) >= 5 %}
+          <span class="badge badge-warn">Day 5+ (Reminder)</span>
+          {% else %}
+          <span class="badge badge-info">Within SLA</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="muted">No files currently waiting on brokers.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <h3 style="margin:0;">Submission Queue</h3>
+    <form method="get" action="/dashboard" style="display:flex; gap:8px; align-items:center;">
+      <select name="status" style="width:auto; margin:0;">
+        <option value="">All statuses</option>
+        {% for s in all_statuses %}
+        <option value="{{ s }}" {% if s == status_filter %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn-secondary btn-sm" type="submit">Filter</button>
+    </form>
+  </div>
+  <table>
+    <thead><tr><th>Reference</th><th>Insured</th><th>TIV (USD)</th><th>Appetite</th><th>Status</th><th>Assignee</th><th>Source</th></tr></thead>
+    <tbody>
+      {% for r in queue_rows %}
+      <tr>
+        <td><a class="mono" href="/submissions/{{ r.sub.id }}">{{ r.sub.reference_code }}</a></td>
+        <td>{{ r.insured_name or '—' }}</td>
+        <td>{% if r.tiv is not none %}${{ "{:,.0f}".format(r.tiv) }}{% else %}—{% endif %}</td>
+        <td>
+          {% if r.appetite == 'ELIGIBLE' %}<span class="badge badge-ok">ELIGIBLE</span>
+          {% elif r.appetite == 'REFER' %}<span class="badge badge-warn">REFER</span>
+          {% elif r.appetite == 'OUTSIDE_APPETITE' %}<span class="badge badge-bad">OUTSIDE_APPETITE</span>
+          {% else %}<span class="muted">—</span>{% endif %}
+        </td>
+        <td><span class="badge">{{ r.sub.status }}</span></td>
+        <td>{{ r.assignee.full_name if r.assignee else 'Unassigned' }}</td>
+        <td class="muted">{{ r.sub.source }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">No submissions yet. Upload one manually or run the demo batch from Admin.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

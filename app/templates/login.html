@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Sign in — Tarnfield Triage{% endblock %}
+{% block content %}
+<div class="grid-2" style="max-width:860px; margin:24px auto;">
+  <div class="card">
+    <h2>Sign in with Neon Auth</h2>
+    <p class="muted">Enter your Tarnfield email and password to access the underwriting triage workbench.</p>
+    {% if error %}
+    <div class="flash flash-err">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/auth/login">
+      <label>Email
+        <input type="email" name="email" required placeholder="dana.admin@tarnfield.example" />
+      </label>
+      <label>Password
+        <input type="password" name="password" required placeholder="Password" />
+      </label>
+      <button type="submit">Sign in</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>Seeded Role Legend (Fictional)</h3>
+    <p class="muted">Passwords are managed via Neon Auth (never stored in Git).</p>
+    <table>
+      <thead><tr><th>Email</th><th>Role</th></tr></thead>
+      <tbody>
+        {% for u in demo_users %}
+        <tr>
+          <td class="mono">{{ u.email }}</td>
+          <td><span class="badge badge-info">{{ u.role }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Notifications — Tarnfield Triage{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <h2 style="margin:0;">My Notifications</h2>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <a class="btn {% if active_filter == 'all' %}{% else %}btn-secondary{% endif %} btn-sm" href="/notifications?filter=all">All</a>
+      <a class="btn {% if active_filter == 'unread' %}{% else %}btn-secondary{% endif %} btn-sm" href="/notifications?filter=unread">Unread</a>
+      <button class="btn-secondary btn-sm" type="button" onclick="markAllRead()">Mark all read</button>
+    </div>
+  </div>
+  <p class="muted">You see only your own notifications. Outbox emails are simulated (never sent via SMTP).</p>
+
+  <table>
+    <thead><tr><th>Status</th><th>Kind</th><th>Message</th><th>Created (UTC)</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for n in items %}
+      <tr style="{% if not n.read_at %}background:#eef4fb;{% endif %}">
+        <td>
+          {% if n.read_at %}<span class="badge">Read</span>{% else %}<span class="badge badge-info">Unread</span>{% endif %}
+        </td>
+        <td><span class="badge">{{ n.kind }}</span></td>
+        <td>
+          <strong><a href="{{ n.link or '/dashboard' }}">{{ n.title }}</a></strong>
+          <div class="muted" style="white-space:pre-line; margin-top:4px;">{{ n.body }}</div>
+        </td>
+        <td class="mono">{{ n.created_at.strftime('%Y-%m-%d %H:%M:%S') if n.created_at else '' }}</td>
+        <td>
+          {% if not n.read_at %}
+          <button class="btn-secondary btn-sm" type="button" onclick="markOneRead('{{ n.id }}')">Mark read</button>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">No notifications found.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<script>
+  async function markOneRead(id) {
+    const r = await window.tarnfieldFetch("/api/notifications/" + id + "/read", { method: "POST" });
+    if (r.ok) location.reload();
+  }
+  async function markAllRead() {
+    const r = await window.tarnfieldFetch("/api/notifications/read-all", { method: "POST" });
+    if (r.ok) location.reload();
+  }
+</script>
+{% endblock %}

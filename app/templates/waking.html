@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Waking up — Tarnfield Triage</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="waking-overlay show">
+    <div class="waking-box">
+      <h2>Waking up Tarnfield workbench...</h2>
+      <p class="muted">Waiting for the server and Neon Postgres database to resume. Checking <code>/health</code> automatically.</p>
+      <p id="wake-status" class="mono muted">Checking...</p>
+    </div>
+  </div>
+  <script>
+    async function checkReady() {
+      const el = document.getElementById("wake-status");
+      try {
+        const r = await fetch("/health");
+        if (r.ok) {
+          el.textContent = "Ready — redirecting...";
+          window.location.href = "/dashboard";
+          return;
+        }
+        el.textContent = "Still starting (HTTP " + r.status + ")...";
+      } catch (_e) {
+        el.textContent = "Waiting for server response...";
+      }
+      setTimeout(checkReady, 3000);
+    }
+    checkReady();
+  </script>
+</body>
+</html>

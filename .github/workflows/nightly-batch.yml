@@ -1,0 +1,35 @@
+name: Nightly Batch (T-1, 06:00 IST)
+
+on:
+  schedule:
+    # 00:30 UTC daily = 06:00 IST
+    - cron: '30 0 * * *'
+  workflow_dispatch:
+
+jobs:
+  nightly-batch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake Render & Neon Postgres
+        env:
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+        run: |
+          for i in 1 2 3 4; do
+            if curl -fsS --max-time 90 "$APP_BASE_URL/health"; then
+              echo ""
+              echo "App awake on attempt $i"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Failed to wake app" >&2
+          exit 1
+
+      - name: Trigger nightly batch
+        env:
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+          CRON_TOKEN: ${{ secrets.CRON_TOKEN }}
+        run: |
+          curl -fsS --max-time 60 \
+            -X POST "$APP_BASE_URL/api/cron/nightly-batch" \
+            -H "Authorization: Bearer $CRON_TOKEN"

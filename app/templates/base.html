@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}Tarnfield Underwriting Triage{% endblock %}</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="topbar-brand" href="/dashboard">Tarnfield Underwriting Workbench</a>
+    {% if user %}
+    <nav class="topbar-nav">
+      <a href="/dashboard">Dashboard</a>
+      {% if user.role != 'COMPLIANCE' %}
+      <a href="/submissions/new">New Submission</a>
+      {% endif %}
+      <a href="/audit">Audit &amp; Compliance</a>
+      <a href="/evaluation">Evaluation</a>
+      {% if user.role in ['ADMIN', 'CUO', 'SENIOR_UNDERWRITER'] %}
+      <a href="/admin">Admin</a>
+      {% endif %}
+      {% if user.role == 'ADMIN' %}
+      <a href="/admin/outbox">Outbox</a>
+      {% endif %}
+    </nav>
+    <div class="topbar-right">
+      <div class="bell-wrap">
+        <button id="bell-btn" class="bell-btn" type="button" aria-label="Notifications">
+          Bell <span id="bell-badge" class="bell-badge" style="display:none;">0</span>
+        </button>
+        <div id="bell-dropdown" class="bell-dropdown">
+          <div class="bell-dd-header">
+            <span>Latest Notifications</span>
+            <a href="/notifications">View all</a>
+          </div>
+          <div id="bell-list">
+            <div class="bell-dd-item"><span class="muted">Loading...</span></div>
+          </div>
+        </div>
+      </div>
+      <span class="muted" style="color:#d9e2ec;">{{ user.full_name }} ({{ user.role }})</span>
+      <form method="post" action="/auth/logout" style="margin:0;">
+        <button class="btn-secondary btn-sm" type="submit">Log out</button>
+      </form>
+    </div>
+    {% endif %}
+  </header>
+
+  <div class="sim-banner">
+    <strong>Simulated parts (v1):</strong>
+    Broker sending is logged only (never emailed) &middot;
+    Policy system is a stub written only after human G4 decision + G5 &middot;
+    Outbound email is outbox-only (<code>EMAIL_ENABLED={{ 'true' if email_enabled else 'false' }}</code>).
+  </div>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    Tarnfield Commercial Insurance (fictional workbench data only &mdash; zero real client PII).
+  </footer>
+
+  <div id="waking-overlay" class="waking-overlay" role="status" aria-live="polite">
+    <div class="waking-box">
+      <h3>Waking up Tarnfield workbench...</h3>
+      <p class="muted">The free-tier server or Neon database is resuming from idle. This usually takes a few seconds (up to ~60s on a cold start).</p>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

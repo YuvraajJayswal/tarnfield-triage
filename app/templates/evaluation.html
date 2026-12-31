@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Evaluation — Tarnfield Triage{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <h2 style="margin:0;">10-File Evaluation Accuracy</h2>
+    {% if user.role in ['ADMIN', 'CUO'] %}
+    <form method="post" action="/api/evaluation/run" style="margin:0;">
+      <button type="submit">Run Evaluation</button>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if run %}
+  <div class="grid-4" style="margin-top:14px;">
+    <div class="kpi"><div class="label">Overall Pass Rate</div><div class="value">{{ run.passed_cases }} / {{ run.total_cases }}</div></div>
+    <div class="kpi"><div class="label">Field Accuracy</div><div class="value">{{ run.field_accuracy_pct }}%</div></div>
+    <div class="kpi"><div class="label">Appetite Accuracy</div><div class="value">{{ run.appetite_accuracy_pct }}%</div></div>
+    <div class="kpi"><div class="label">Routing Accuracy</div><div class="value">{{ run.routing_accuracy_pct }}%</div></div>
+  </div>
+  <p class="muted" style="margin-top:-6px;">
+    Discrepancy / Missing-Field Accuracy: <strong>{{ run.discrepancy_accuracy_pct }}%</strong>
+    &middot; Model: <span class="mono">{{ run.model_name }}</span>
+    &middot; Guide: <span class="mono">{{ run.appetite_guide_version }}</span>
+  </p>
+  <p style="font-style:italic; font-weight:600; color:#334e68; background:#f0f4f8; padding:8px 12px; border-radius:6px;">
+    Evaluation set authored by the team; not independent.
+  </p>
+
+  <table>
+    <thead><tr><th>Case</th><th>Name</th><th>Field %</th><th>Appetite</th><th>Routing</th><th>Discrepancy/Missing</th><th>Pass</th><th>Notes</th></tr></thead>
+    <tbody>
+      {% for r in results %}
+      <tr>
+        <td class="mono">{{ r.case_id }}</td>
+        <td>{{ r.case_name }}</td>
+        <td>{{ r.field_score_pct }}%</td>
+        <td><span class="badge {% if r.appetite_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'MATCH' if r.appetite_match else 'MISS' }}</span></td>
+        <td><span class="badge {% if r.routing_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'MATCH' if r.routing_match else 'MISS' }}</span></td>
+        <td><span class="badge {% if r.discrepancy_match %}badge-ok{% else %}badge-bad{% endif %}">{{ 'MATCH' if r.discrepancy_match else 'MISS' }}</span></td>
+        <td><span class="badge {% if r.overall_pass %}badge-ok{% else %}badge-bad{% endif %}">{{ 'PASS' if r.overall_pass else 'FAIL' }}</span></td>
+        <td class="muted">{{ r.diff_notes or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="font-style:italic; font-weight:600; color:#334e68; background:#f0f4f8; padding:8px 12px; border-radius:6px;">
+    Evaluation set authored by the team; not independent.
+  </p>
+  <p class="muted">No evaluation run stored yet. Run <code>scripts/run_eval.py</code> or click <strong>Run Evaluation</strong>.</p>
+  {% endif %}
+</div>
+{% endblock %}

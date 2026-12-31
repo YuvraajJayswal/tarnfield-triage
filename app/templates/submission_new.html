@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}New Submission — Tarnfield Triage{% endblock %}
+{% block content %}
+<div class="card" style="max-width:720px; margin:0 auto;">
+  <h2>New Manual Submission</h2>
+  <p class="muted">Upload 1–10 <code>.pdf</code> or <code>.xlsx</code> files (max 10 MB/file, 25 MB/submission). File bytes and SHA-256 hashes are stored directly in Neon Postgres.</p>
+  <form method="post" action="/api/submissions/manual" enctype="multipart/form-data">
+    <label>Broker Name
+      <input type="text" name="broker_name" placeholder="e.g. Northstar Commercial Brokers" />
+    </label>
+    <label>Broker Email
+      <input type="email" name="broker_email" placeholder="submissions@broker.example" />
+    </label>
+    <label>Cover Note / Email Body (optional — treated strictly as untrusted data)
+      <textarea name="cover_note" rows="4" placeholder="Optional broker cover note text..."></textarea>
+    </label>
+    <label>Submission Files (.pdf, .xlsx)
+      <input type="file" name="files" multiple required accept=".pdf,.xlsx" />
+    </label>
+    <div style="display:flex; gap:10px;">
+      <button type="submit">Upload &amp; Run AI First Read</button>
+      <a class="btn btn-secondary" href="/dashboard">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
