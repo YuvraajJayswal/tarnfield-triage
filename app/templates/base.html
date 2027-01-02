@@ -107,6 +107,17 @@
         </a>
       </nav>
 
+      {% if can_switch_roles %}
+      <form method="post" action="/auth/switch-role" style="padding:10px 14px 8px; border-top:1px solid var(--border); margin:0;" data-loader-text="Switching role…">
+        <label for="role-switcher-select" style="display:block; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:4px;">View as role</label>
+        <select id="role-switcher-select" name="target_role" onchange="this.form.requestSubmit()" style="width:100%; font-size:12.5px; padding:6px 8px; border-radius:6px; border:1px solid var(--border-strong); background:var(--surface); color:var(--text);">
+          {% for opt in role_switch_options %}
+          <option value="{{ opt.role }}" {% if user.role == opt.role %}selected{% endif %}>{{ opt.label }}</option>
+          {% endfor %}
+        </select>
+      </form>
+      {% endif %}
+
       <div class="sidebar-footer">
         <span class="avatar" aria-hidden="true">{{ user.full_name|initials }}</span>
         <div class="sidebar-user-meta">
@@ -158,6 +169,16 @@
           </div>
         </div>
       </header>
+
+      {% if is_impersonating %}
+      <div style="background:#fef3c7; border-bottom:1px solid #f59e0b; color:#92400e; padding:8px 24px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+        <span>Viewing as <strong>{{ user.full_name }}</strong> ({{ user.role|role_label }}) &middot; signed in as <strong>{{ real_admin_email }}</strong>.</span>
+        <form method="post" action="/auth/switch-role" style="margin:0;">
+          <input type="hidden" name="target_role" value="ADMIN" />
+          <button type="submit" class="btn-secondary btn-sm" style="padding:4px 10px; font-size:12px;">Back to Admin</button>
+        </form>
+      </div>
+      {% endif %}
 
       <div id="page-skeleton" class="page-skeleton" aria-hidden="true">
         <div class="skel skel-title"></div>
