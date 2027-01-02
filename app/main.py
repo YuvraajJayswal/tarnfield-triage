@@ -2481,6 +2481,100 @@ def api_admin_create_guide(
     )
 
 
+@app.post("/api/admin/appetite-guides/upload", dependencies=[Depends(require_csrf)])
+async def api_admin_upload_guide(
+    file: UploadFile = File(...),
+    version_override: str = Form(""),
+    actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    from app.services.agents import parse_appetite_guide_document
+
+    orig_name = (file.filename or "appetite_guide.pdf").strip()
+    lower_name = orig_name.lower()
+    if not lower_name.endswith((".pdf", ".md", ".txt")):
+        return RedirectResponse(
+            url="/settings?err=Upload+a+PDF,+Markdown+(.md),+or+text+(.txt)+file.#appetite",
+            status_code=303,
+        )
+    data = await file.read()
+    if not data or len(data) > 10 * 1024 * 1024:
+        return RedirectResponse(
+            url="/settings?err=File+must+be+non-empty+and+under+10+MB.#appetite",
+            status_code=303,
+        )
+
+    current_active = db.execute(select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True))).scalars().first()
+    base_rules = dict(current_active.rules_json) if current_active and current_active.rules_json else None
+
+    try:
+        parsed_ver, parsed_name, new_rules = parse_appetite_guide_document(
+            db,
+            filename=sanitize_filename(orig_name),
+            content_bytes=data,
+            mime_type=file.content_type or ("application/pdf" if lower_name.endswith(".pdf") else "text/plain"),
+            base_rules=base_rules,
+        )
+    except Exception as exc:
+        return RedirectResponse(
+            url=f"/settings?err={quote_plus(f'Could not parse document with AI: {str(exc)[:160]}')}#appetite",
+            status_code=303,
+        )
+
+    chosen_ver = (version_override.strip() or parsed_ver)[:32]
+    if chosen_ver and chosen_ver[0].isdigit():
+        chosen_ver = f"v{chosen_ver}"
+
+    # Auto-bump suffix if this version already exists so uploads never fail unexpectedly
+    existing_vers = {
+        v for (v,) in db.execute(select(AppetiteGuide.version)).all()
+    }
+    final_ver = chosen_ver
+    if final_ver in existing_vers:
+        m = re.match(r"^(v?\d+)\.(\d+)$", chosen_ver, re.IGNORECASE)
+        if m:
+            major, minor = m.group(1), int(m.group(2))
+            while f"{major}.{minor}" in existing_vers:
+                minor += 1
+            final_ver = f"{major}.{minor}"
+        else:
+            n = 2
+            while f"{chosen_ver}-{n}"[:32] in existing_vers:
+                n += 1
+            final_ver = f"{chosen_ver}-{n}"[:32]
+
+    for g in db.execute(select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True))).scalars().all():
+        g.is_active = False
+    db.flush()
+
+    db.add(
+        AppetiteGuide(
+            version=final_ver,
+            name=parsed_name,
+            is_active=True,
+            rules_json=new_rules,
+        )
+    )
+    db.add(
+        AuditEvent(
+            event_type="GUIDE_ACTIVATED",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={
+                "version": final_ver,
+                "name": parsed_name,
+                "source_file": sanitize_filename(orig_name),
+                "parsed_by": "AI",
+            },
+        )
+    )
+    db.commit()
+    return RedirectResponse(
+        url=f"/settings?msg={quote_plus(f'Parsed {sanitize_filename(orig_name)} and activated appetite guide {final_ver}.')}#appetite",
+        status_code=303,
+    )
+
+
 @app.post("/api/admin/inbox/seed", dependencies=[Depends(require_csrf)])
 def api_admin_seed_inbox(
     _user: AppUser = Depends(require_roles(UserRole.ADMIN)),
