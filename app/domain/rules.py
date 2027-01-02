@@ -691,9 +691,15 @@ ALLOWED_TRANSITIONS: dict[SubmissionStatus, frozenset[SubmissionStatus]] = {
         {SubmissionStatus.INGESTED, SubmissionStatus.ASSIGNMENT_PENDING}
     ),
     SubmissionStatus.ASSIGNMENT_PENDING: frozenset({SubmissionStatus.EXTRACTION_REVIEW}),
-    SubmissionStatus.EXTRACTION_REVIEW: frozenset({SubmissionStatus.APPETITE_REVIEW}),
+    SubmissionStatus.EXTRACTION_REVIEW: frozenset(
+        {SubmissionStatus.APPETITE_REVIEW, SubmissionStatus.WAITING_ON_BROKER}
+    ),
     SubmissionStatus.APPETITE_REVIEW: frozenset(
-        {SubmissionStatus.READY_FOR_DECISION, SubmissionStatus.EXTRACTION_REVIEW}
+        {
+            SubmissionStatus.READY_FOR_DECISION,
+            SubmissionStatus.EXTRACTION_REVIEW,
+            SubmissionStatus.WAITING_ON_BROKER,
+        }
     ),
     SubmissionStatus.READY_FOR_DECISION: frozenset(
         {SubmissionStatus.WAITING_ON_BROKER, SubmissionStatus.POLICY_STUB_PENDING}

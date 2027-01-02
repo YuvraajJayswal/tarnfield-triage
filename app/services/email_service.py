@@ -235,6 +235,8 @@ def send_broker_smtp_email(
     to_email: str,
     subject: str,
     body: str,
+    cc_email: str | None = None,
+    reply_to_email: str | None = None,
     in_reply_to: str | None = None,
 ) -> tuple[bool, str, str | None]:
     """Send a real broker follow-up email via SMTP when EMAIL_ENABLED=true and configured.
@@ -252,6 +254,12 @@ def send_broker_smtp_email(
     msg = EmailMessage()
     msg["From"] = settings.smtp_from_email
     msg["To"] = recipient
+    cc_clean = (cc_email or "").strip()
+    if cc_clean and "@" in cc_clean and cc_clean.lower() != recipient.lower():
+        msg["Cc"] = cc_clean
+    reply_to_clean = (reply_to_email or "").strip()
+    if reply_to_clean and "@" in reply_to_clean:
+        msg["Reply-To"] = reply_to_clean
     msg["Subject"] = subject[:300]
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to

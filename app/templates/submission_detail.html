@@ -354,13 +354,21 @@
 </div>
 {% endif %}
 
-{% if comp %}
+{% if comp and (comp.gaps_json or comp.blocks_quote or not comp.is_complete or sub.status in ['WAITING_ON_BROKER', 'CLOSED_INCOMPLETE']) %}
+{% set raw_subj = comp.draft_subject or ('Information requested: ' ~ sub.reference_code) %}
+{% set broker_subject = raw_subj if (sub.reference_code in raw_subj) else ('[' ~ sub.reference_code ~ '] ' ~ raw_subj) %}
+{% set cc_addr = shared_inbox_email or '' %}
+{% set from_addr = my_email_conn.email if my_email_conn else user.email %}
 <div class="card">
   <div class="card-header">
     <div>
       <h2 class="card-title">Broker follow-up</h2>
       <p class="card-subtitle">
-        {% if smtp_ready %}Ready to send via SMTP. Sending starts the 10-working-day follow-up window (reminder on day 5).{% else %}Logged only until SMTP sending is enabled. Starts the 10-working-day follow-up window (reminder on day 5).{% endif %}
+        {% if smtp_ready %}
+        Edit and send directly to the broker. The subject includes <strong>{{ sub.reference_code }}</strong>{% if cc_addr %} and <strong>{{ cc_addr }}</strong> is CC&rsquo;d automatically{% endif %} for tracking. Sending starts the 10-working-day follow-up window (reminder on day 5).
+        {% else %}
+        Open in your connected email app or copy and paste below (includes <strong>{{ sub.reference_code }}</strong>{% if cc_addr %} and CC&rsquo;s <strong>{{ cc_addr }}</strong>{% endif %}), then mark it sent to start the 10-working-day follow-up window.
+        {% endif %}
       </p>
     </div>
     {% if comp.blocks_quote %}
@@ -381,14 +389,77 @@
     {% endfor %}
   </ul>
   {% endif %}
-  {% if sub.status == 'READY_FOR_DECISION' and user.role in ['ASSISTANT','UNDERWRITER','SENIOR_UNDERWRITER','CUO'] %}
+  {% if sub.status in ['EXTRACTION_REVIEW', 'APPETITE_REVIEW', 'READY_FOR_DECISION'] and user.role in ['ASSISTANT','UNDERWRITER','SENIOR_UNDERWRITER','CUO'] %}
   <form method="post" action="/api/submissions/{{ sub.id }}/gates/send-broker-request">
     <input type="hidden" name="expected_version" value="{{ sub.version }}" />
-    <label>Subject <input type="text" name="subject" required value="{{ comp.draft_subject }}" /></label>
-    <label>Message <textarea name="body" rows="5" required>{{ comp.draft_body }}</textarea></label>
-    <button class="{% if smtp_ready %}btn-primary{% else %}btn-secondary{% endif %}" type="submit">
-      {{ 'Send email to broker' if smtp_ready else 'Log broker follow-up' }}
-    </button>
+    {% if smtp_ready %}
+    <div class="grid-form">
+      <label>From
+        <input type="text" value="{{ from_addr }}{% if my_email_conn %} ({{ my_email_conn.provider_label }}){% endif %}" disabled />
+        {% if not my_email_conn %}
+        <span class="field-hint"><a href="/settings#my-email">Connect your Google or Outlook email in Settings</a>.</span>
+        {% endif %}
+      </label>
+      <label>To
+        <input type="text" value="{{ sub.broker_email or 'No broker email on file' }}" disabled />
+      </label>
+    </div>
+    <label>Cc <span class="muted text-xs">(shared inbox auto-CC for tracking)</span>
+      <input type="text" value="{{ cc_addr or 'No shared inbox configured' }}" disabled />
+    </label>
+    <label>Subject <input id="broker-subject" type="text" name="subject" required value="{{ broker_subject }}" /></label>
+    <label>Message <textarea id="broker-body" name="body" rows="5" required>{{ comp.draft_body }}</textarea></label>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <button class="btn-primary" type="submit">Send email to broker</button>
+    </div>
+    {% else %}
+    <div style="background:var(--surface-alt); border:1px solid var(--border); border-radius:8px; padding:14px; margin-bottom:12px;">
+      <div style="font-size:12.5px; margin-bottom:5px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <span><strong>From:</strong> <span class="mono">{{ from_addr }}</span>
+          {% if my_email_conn %}
+          <span class="pill pill-green" style="margin-left:6px;">{{ my_email_conn.provider_label }}</span>
+          {% else %}
+          <a href="/settings#my-email" style="margin-left:6px; font-size:12px;">Connect Google or Outlook</a>
+          {% endif %}
+        </span>
+      </div>
+      <div style="font-size:12.5px; margin-bottom:5px;"><strong>To:</strong> <span id="broker-to-text" class="mono">{{ sub.broker_email or 'No broker email on file' }}</span></div>
+      <div style="font-size:12.5px; margin-bottom:5px;">
+        <strong>Cc:</strong>
+        {% if cc_addr %}
+        <span id="broker-cc-text" class="mono">{{ cc_addr }}</span>
+        <span class="muted text-xs" style="margin-left:6px;">(shared inbox auto-CC)</span>
+        {% else %}
+        <span class="muted">Not configured</span>
+        {% endif %}
+      </div>
+      <div style="font-size:12.5px; margin-bottom:10px;"><strong>Subject:</strong> <span id="broker-subject-text">{{ broker_subject }}</span></div>
+      <pre id="broker-body-text" style="white-space:pre-wrap; font-family:inherit; font-size:13px; margin:0; padding:10px 12px; background:var(--surface); border:1px solid var(--border); border-radius:6px;">{{ comp.draft_body }}</pre>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center;">
+        <button type="button" class="btn-secondary btn-sm" onclick="copyTextEl('broker-subject-text', this, 'Copy subject')">Copy subject</button>
+        <button type="button" class="btn-secondary btn-sm" onclick="copyTextEl('broker-body-text', this, 'Copy email')">Copy email</button>
+        {% if cc_addr %}
+        <button type="button" class="btn-secondary btn-sm" onclick="copyTextEl('broker-cc-text', this, 'Copy CC')">Copy CC</button>
+        {% endif %}
+        {% if sub.broker_email %}
+          {% set enc_to = sub.broker_email|urlencode %}
+          {% set enc_cc = cc_addr|urlencode %}
+          {% set enc_su = broker_subject|urlencode %}
+          {% set enc_body = (comp.draft_body or '')|urlencode %}
+          {% if my_email_conn and my_email_conn.provider == 'google' %}
+          <a class="btn btn-secondary btn-sm" target="_blank" rel="noopener" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to={{ enc_to }}{% if cc_addr %}&amp;cc={{ enc_cc }}{% endif %}&amp;su={{ enc_su }}&amp;body={{ enc_body }}">Open in Gmail</a>
+          {% elif my_email_conn and my_email_conn.provider == 'outlook' %}
+          <a class="btn btn-secondary btn-sm" target="_blank" rel="noopener" href="https://outlook.office.com/mail/deeplink/compose?to={{ enc_to }}{% if cc_addr %}&amp;cc={{ enc_cc }}{% endif %}&amp;subject={{ enc_su }}&amp;body={{ enc_body }}">Open in Outlook</a>
+          {% else %}
+          <a class="btn btn-secondary btn-sm" href="mailto:{{ sub.broker_email }}?{% if cc_addr %}cc={{ enc_cc }}&amp;{% endif %}subject={{ enc_su }}&amp;body={{ enc_body }}">Open in mail app</a>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+    <input type="hidden" name="subject" value="{{ broker_subject }}" />
+    <input type="hidden" name="body" value="{{ comp.draft_body }}" />
+    <button class="btn-primary" type="submit">Mark as sent &amp; start follow-up</button>
+    {% endif %}
   </form>
   {% endif %}
 
@@ -406,18 +477,24 @@
 {% endif %}
 
 {% if sub.status in ['EXTRACTION_REVIEW', 'APPETITE_REVIEW', 'READY_FOR_DECISION', 'WAITING_ON_BROKER'] and user.role in ['ASSISTANT', 'SENIOR_UNDERWRITER', 'CUO', 'ADMIN'] %}
+{% set assistant_blocked = (user.role == 'ASSISTANT') and ((comp and comp.blocks_quote) or open_discs) %}
 <div class="card">
   <div class="card-header" style="margin-bottom:10px;">
     <div>
       <h2 class="card-title">Pass to underwriter</h2>
-      <p class="card-subtitle">Once your review is done, hand this submission to an Underwriter, Senior Underwriter, or Chief Underwriting Officer.</p>
+      <p class="card-subtitle">Once all required details are verified, hand this submission to an Underwriter, Senior Underwriter, or Chief Underwriting Officer.</p>
     </div>
   </div>
+  {% if assistant_blocked %}
+  <div class="alert alert-warn" style="margin-bottom:12px;">
+    Complete the missing required details (or request them from the broker above and record the reply) and resolve any open conflicts before passing this submission to an underwriter.
+  </div>
+  {% endif %}
   <form method="post" action="/api/submissions/{{ sub.id }}/handoff">
     <input type="hidden" name="expected_version" value="{{ sub.version }}" />
     <div class="grid-form">
       <label>Assign to
-        <select name="target_user_id">
+        <select name="target_user_id" {% if assistant_blocked %}disabled{% endif %}>
           <option value="">Auto-assign based on workload &amp; tier</option>
           {% for uw in uw_users %}
           <option value="{{ uw.id }}" {% if sub.proposed_assignee_id == uw.id %}selected{% endif %}>{{ uw.full_name }}</option>
@@ -425,10 +502,10 @@
         </select>
       </label>
       <label>Handoff note (optional)
-        <input type="text" name="notes" placeholder="Summary for the underwriter…" />
+        <input type="text" name="notes" placeholder="Summary for the underwriter…" {% if assistant_blocked %}disabled{% endif %} />
       </label>
     </div>
-    <button type="submit" {% if open_discs and sub.status == 'EXTRACTION_REVIEW' %}disabled{% endif %}>Pass to underwriter</button>
+    <button type="submit" {% if assistant_blocked or (open_discs and sub.status == 'EXTRACTION_REVIEW') %}disabled{% endif %}>Pass to underwriter</button>
   </form>
 </div>
 {% endif %}
@@ -564,4 +641,42 @@
     {% endif %}
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function copyTextEl(id, btn, defaultLabel) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const text = el.innerText || el.textContent || "";
+    const flash = () => {
+      if (!btn) return;
+      btn.textContent = "Copied!";
+      setTimeout(() => { btn.textContent = defaultLabel || "Copy"; }, 1800);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(flash).catch(() => {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (e) {}
+        document.body.removeChild(ta);
+        flash();
+      });
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      flash();
+    }
+  }
+</script>
 {% endblock %}
