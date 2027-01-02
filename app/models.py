@@ -765,3 +765,18 @@ class InboxAttachment(Base):
     file_bytes: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
 
     message: Mapped[InboxMessage] = relationship(back_populates="attachments")
+
+
+class AppSetting(Base):
+    """Workspace-level key-value settings (e.g. workspace_timezone)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True
+    )

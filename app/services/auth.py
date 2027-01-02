@@ -13,6 +13,7 @@ import ssl
 import time
 from typing import Any
 from urllib.parse import urlparse
+import uuid
 
 import certifi
 from fastapi import Depends, HTTPException, Request, status
@@ -29,6 +30,8 @@ from app.models import AppUser
 
 SESSION_COOKIE_NAME = "tarnfield_session"
 CSRF_COOKIE_NAME = "tarnfield_csrf"
+SESSION_TTL_SECONDS = 3600  # 60 minutes (exceeds 30-min minimum)
+APP_SESSION_ISSUER = "tarnfield-app"
 
 _jwks_client: PyJWKClient | None = None
 _jwks_client_url: str | None = None
@@ -65,6 +68,23 @@ def _auth_origin() -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
+def create_app_session_token(*, user_id: str, neon_sub: str, email: str) -> str:
+    """Create a 60-minute signed app session JWT after Neon Auth verifies credentials."""
+    secret = get_settings().app_session_secret
+    if not secret:
+        raise RuntimeError("APP_SESSION_SECRET must be set to issue session tokens.")
+    now_ts = int(time.time())
+    payload = {
+        "iss": APP_SESSION_ISSUER,
+        "sub": neon_sub or user_id,
+        "uid": user_id,
+        "email": email.lower(),
+        "iat": now_ts,
+        "exp": now_ts + SESSION_TTL_SECONDS,
+    }
+    return jwt.encode(payload, secret, algorithm="HS256")
+
+
 def verify_neon_auth_jwt(token: str) -> dict[str, Any]:
     """Verify EdDSA JWT from Neon Auth against branch JWKS."""
     jwks = _get_jwks_client()
@@ -77,6 +97,18 @@ def verify_neon_auth_jwt(token: str) -> dict[str, Any]:
         issuer=origin,
         audience=origin,
     )
+
+
+def verify_any_session_token(token: str) -> dict[str, Any]:
+    """Verify either our 60-min HS256 app session token or a Neon Auth EdDSA/RS256 JWT."""
+    secret = get_settings().app_session_secret
+    try:
+        header = jwt.get_unverified_header(token)
+    except Exception as exc:
+        raise jwt.InvalidTokenError("Malformed token") from exc
+    if header.get("alg") == "HS256" and secret:
+        return jwt.decode(token, secret, algorithms=["HS256"], issuer=APP_SESSION_ISSUER)
+    return verify_neon_auth_jwt(token)
 
 
 async def neon_auth_sign_in(email: str, password: str) -> tuple[str, dict[str, Any]]:
@@ -152,17 +184,34 @@ def get_current_user(
         if auth_header.lower().startswith("bearer "):
             token = auth_header[7:].strip()
     if not token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has expired. Please sign in again.",
+        )
 
     try:
-        claims = verify_neon_auth_jwt(token)
+        claims = verify_any_session_token(token)
+    except jwt.ExpiredSignatureError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has expired. Please sign in again.",
+        ) from exc
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired session.") from exc
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has expired. Please sign in again.",
+        ) from exc
 
+    uid = claims.get("uid")
     sub = claims.get("sub")
     email = claims.get("email")
     user = None
-    if sub:
+    if uid:
+        try:
+            user = db.get(AppUser, uuid.UUID(str(uid)))
+        except Exception:
+            user = None
+    if user is None and sub:
         user = db.execute(select(AppUser).where(AppUser.neon_auth_user_id == str(sub))).scalar_one_or_none()
     if user is None and email:
         user = db.execute(select(AppUser).where(AppUser.email == str(email).lower())).scalar_one_or_none()

@@ -449,12 +449,33 @@ def fmt_date(val: Any) -> str:
         return s
 
 
-def fmt_datetime(val: Any) -> str:
+TIMEZONE_OPTIONS: list[tuple[str, str]] = [
+    ("Asia/Kolkata", "India Standard Time (IST — Asia/Kolkata)"),
+    ("UTC", "Coordinated Universal Time (UTC)"),
+    ("America/New_York", "Eastern Time (America/New_York)"),
+    ("America/Chicago", "Central Time (America/Chicago)"),
+    ("America/Denver", "Mountain Time (America/Denver)"),
+    ("America/Los_Angeles", "Pacific Time (America/Los_Angeles)"),
+    ("Europe/London", "London (Europe/London)"),
+    ("Europe/Paris", "Central Europe (Europe/Paris)"),
+    ("Asia/Dubai", "Dubai (Asia/Dubai)"),
+    ("Asia/Singapore", "Singapore (Asia/Singapore)"),
+    ("Australia/Sydney", "Sydney (Australia/Sydney)"),
+]
+
+
+def fmt_datetime(val: Any, tz_name: str = "Asia/Kolkata") -> str:
     if val is None:
         return "—"
     if isinstance(val, datetime):
-        dt = val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
-        return dt.strftime("%d %b, %I:%M %p UTC").replace(" 0", " ")
+        from zoneinfo import ZoneInfo
+
+        utc_dt = val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
+        try:
+            local_dt = utc_dt.astimezone(ZoneInfo(tz_name or "Asia/Kolkata"))
+        except Exception:
+            local_dt = utc_dt.astimezone(ZoneInfo("Asia/Kolkata"))
+        return local_dt.strftime("%d %b, %I:%M %p %Z").replace(" 0", " ")
     return str(val)
 
 
