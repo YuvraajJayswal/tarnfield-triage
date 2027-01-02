@@ -53,6 +53,67 @@
   </form>
 </div>
 
+<div id="email" class="card" style="max-width:680px;">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Email integration</h2>
+      <p class="card-subtitle">Connect your shared intake mailbox for automated sync every 3 hours.</p>
+    </div>
+    {% if imap_ready %}
+    <span class="pill pill-green">Connected</span>
+    {% else %}
+    <span class="pill pill-gray">Not connected</span>
+    {% endif %}
+  </div>
+  <form method="post" action="/api/settings/email">
+    <div class="grid-form">
+      <label for="email-provider">Provider
+        <select id="email-provider" name="provider" onchange="onEmailProviderChange(this.value)">
+          <option value="gmail" {% if email_cfg.provider == 'gmail' %}selected{% endif %}>Gmail / Google Workspace</option>
+          <option value="outlook" {% if email_cfg.provider == 'outlook' %}selected{% endif %}>Outlook / Microsoft 365</option>
+          <option value="custom" {% if email_cfg.provider == 'custom' %}selected{% endif %}>Custom IMAP</option>
+        </select>
+      </label>
+      <label for="email-inbox-address">Shared inbox address
+        <input id="email-inbox-address" type="email" name="inbox_address" value="{{ email_cfg.address }}" placeholder="intake@tarnfield.com" />
+      </label>
+      <label for="email-imap-host">IMAP server
+        <input id="email-imap-host" type="text" name="imap_host" value="{{ email_cfg.imap_host }}" placeholder="imap.gmail.com" />
+      </label>
+      <label for="email-imap-port">Port
+        <input id="email-imap-port" type="number" name="imap_port" value="{{ email_cfg.imap_port }}" min="1" max="65535" />
+      </label>
+      <label for="email-folder">Mailbox folder
+        <input id="email-folder" type="text" name="folder" value="{{ email_cfg.folder }}" placeholder="INBOX" />
+      </label>
+      <label for="email-app-password">App password
+        <input id="email-app-password" type="password" disabled placeholder="{{ 'Configured in environment' if imap_password_set else 'Set IMAP_PASSWORD in environment' }}" />
+        <span class="field-hint">Credentials are stored in server environment variables, never in the database.</span>
+      </label>
+    </div>
+    <div class="kv-grid" style="margin:6px 0 16px;">
+      <div>
+        <div class="kv-label">Sync schedule</div>
+        <div class="kv-val">Every 3 hours</div>
+      </div>
+      <div>
+        <div class="kv-label">Outbound broker replies</div>
+        <div class="kv-val">
+          {% if smtp_ready %}
+          <span class="pill pill-green">SMTP enabled</span>
+          {% else %}
+          <span class="pill pill-gray">Receive only</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <button type="submit">Save integration</button>
+      <button type="submit" class="btn-secondary" formaction="/api/settings/email/test">Test connection</button>
+    </div>
+  </form>
+</div>
+
 <div id="team" class="page-header" style="margin-top:28px;">
   <div>
     <h2 style="margin:0 0 4px; font-size:20px; font-weight:700; letter-spacing:-0.02em;">Team management</h2>
@@ -204,6 +265,18 @@
 {% block scripts %}
 {% if user.role == 'ADMIN' %}
 <script>
+  function onEmailProviderChange(provider) {
+    const host = document.getElementById("email-imap-host");
+    const port = document.getElementById("email-imap-port");
+    if (!host || !port) return;
+    if (provider === "gmail") {
+      host.value = "imap.gmail.com";
+      port.value = "993";
+    } else if (provider === "outlook") {
+      host.value = "outlook.office365.com";
+      port.value = "993";
+    }
+  }
   function openEditMember(btn) {
     const form = document.getElementById("edit-person-form");
     form.action = "/api/admin/users/" + btn.getAttribute("data-id");

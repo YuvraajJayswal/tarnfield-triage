@@ -1747,11 +1747,38 @@ def settings_page(
         counts_map = {uid: int(c) for uid, c in counts_rows if uid is not None}
         team_rows = [{"user": u, "open_count": counts_map.get(u.id, 0)} for u in users]
         pool_users = [u for u in users if u.is_active and u.in_round_robin_pool]
+        cfg_rows = {
+            r.key: r.value
+            for r in db.execute(
+                select(AppSetting).where(
+                    AppSetting.key.in_(
+                        [
+                            "email_provider",
+                            "email_inbox_address",
+                            "email_imap_host",
+                            "email_imap_port",
+                            "email_folder",
+                        ]
+                    )
+                )
+            ).scalars().all()
+        }
+        mail_settings = get_settings()
         ctx.update(
             {
                 "team_rows": team_rows,
                 "pool_count": len(pool_users),
                 "all_roles": [r.value for r in UserRole],
+                "email_cfg": {
+                    "provider": cfg_rows.get("email_provider") or "gmail",
+                    "address": cfg_rows.get("email_inbox_address") or mail_settings.imap_username,
+                    "imap_host": cfg_rows.get("email_imap_host") or mail_settings.imap_host or "imap.gmail.com",
+                    "imap_port": cfg_rows.get("email_imap_port") or str(mail_settings.imap_port or 993),
+                    "folder": cfg_rows.get("email_folder") or mail_settings.imap_folder or "INBOX",
+                },
+                "imap_ready": mail_settings.imap_configured,
+                "smtp_ready": bool(mail_settings.email_enabled and mail_settings.smtp_configured),
+                "imap_password_set": bool(mail_settings.imap_password),
             }
         )
     return templates.TemplateResponse(request, "settings.html", _base_ctx(request, user, **ctx))
@@ -1806,6 +1833,88 @@ def api_settings_update_timezone(
     db.commit()
     _invalidate_workspace_tz_cache(tz_clean)
     return RedirectResponse(url=f"/settings?msg={quote_plus('Workspace timezone updated.')}", status_code=303)
+
+
+def _upsert_app_setting(db: Session, key: str, value: str, actor_id: uuid.UUID) -> None:
+    row = db.get(AppSetting, key)
+    if row is None:
+        db.add(AppSetting(key=key, value=value, updated_by_user_id=actor_id))
+    else:
+        row.value = value
+        row.updated_by_user_id = actor_id
+
+
+@app.post("/api/settings/email", dependencies=[Depends(require_csrf)])
+def api_settings_update_email(
+    provider: str = Form("gmail"),
+    inbox_address: str = Form(""),
+    imap_host: str = Form("imap.gmail.com"),
+    imap_port: str = Form("993"),
+    folder: str = Form("INBOX"),
+    actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    clean_provider = provider.strip().lower()
+    if clean_provider not in {"gmail", "outlook", "custom"}:
+        clean_provider = "gmail"
+    clean_addr = inbox_address.strip().lower()[:255]
+    if clean_addr and "@" not in clean_addr:
+        return RedirectResponse(url="/settings?err=Enter+a+valid+shared+inbox+email+address.#email", status_code=303)
+    clean_host = imap_host.strip()[:255] or "imap.gmail.com"
+    clean_port = imap_port.strip()
+    if not clean_port.isdigit() or not (1 <= int(clean_port) <= 65535):
+        return RedirectResponse(url="/settings?err=Enter+a+valid+IMAP+port+(e.g.+993).#email", status_code=303)
+    clean_folder = folder.strip()[:120] or "INBOX"
+
+    _upsert_app_setting(db, "email_provider", clean_provider, actor.id)
+    _upsert_app_setting(db, "email_inbox_address", clean_addr, actor.id)
+    _upsert_app_setting(db, "email_imap_host", clean_host, actor.id)
+    _upsert_app_setting(db, "email_imap_port", clean_port, actor.id)
+    _upsert_app_setting(db, "email_folder", clean_folder, actor.id)
+    db.add(
+        AuditEvent(
+            event_type="EMAIL_INTEGRATION_UPDATED",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={
+                "summary": f"Updated shared inbox config: provider={clean_provider}, address={clean_addr or '(unset)'}, host={clean_host}:{clean_port}, folder={clean_folder}."
+            },
+        )
+    )
+    db.commit()
+    return RedirectResponse(url="/settings?msg=Email+integration+settings+saved.#email", status_code=303)
+
+
+@app.post("/api/settings/email/test", dependencies=[Depends(require_csrf)])
+def api_settings_test_email(
+    _actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
+):
+    import imaplib
+    import ssl
+    import certifi
+
+    settings = get_settings()
+    if not settings.imap_configured:
+        return RedirectResponse(
+            url="/settings?err="
+            + quote_plus("Add IMAP_USERNAME and IMAP_PASSWORD in your environment to test live sync.")
+            + "#email",
+            status_code=303,
+        )
+    try:
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        with imaplib.IMAP4_SSL(settings.imap_host, settings.imap_port, ssl_context=ctx, timeout=12) as client:
+            client.login(settings.imap_username, settings.imap_password)
+            client.noop()
+    except Exception as exc:
+        return RedirectResponse(
+            url="/settings?err=" + quote_plus(f"Connection failed: {str(exc)[:140]}") + "#email",
+            status_code=303,
+        )
+    return RedirectResponse(
+        url="/settings?msg=" + quote_plus("Shared inbox connection verified.") + "#email",
+        status_code=303,
+    )
 
 
 @app.get("/team", response_class=HTMLResponse)
