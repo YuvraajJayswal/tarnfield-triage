@@ -2,7 +2,7 @@
   "use strict";
 
   const NOTIF_KIND_LABELS = {
-    BATCH_DIGEST: "Daily digest",
+    BATCH_DIGEST: "Intake digest",
     FILE_ASSIGNED: "Assigned to you",
     FILE_ESCALATED: "Escalated",
     BROKER_REMINDER: "Broker follow-up",
@@ -32,17 +32,28 @@
     return s;
   }
 
-  // Format any UTC timestamp into viewer's local timezone with zone abbreviation (e.g. "31 Dec, 10:54 AM IST")
+  function getWorkspaceTz() {
+    const tz = (document.body && document.body.getAttribute("data-workspace-tz")) || "";
+    return tz.trim() || "Asia/Kolkata";
+  }
+
+  // Format UTC ISO timestamp in the Admin-configured workspace timezone (never hardcoded GMT/UTC).
   function formatLocalTime(isoStr) {
     if (!isoStr) return "—";
     const d = new Date(isoStr);
     if (isNaN(d.getTime())) return isoStr;
+    const tz = getWorkspaceTz();
     try {
-      const datePart = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(d);
-      const timePart = new Intl.DateTimeFormat(undefined, {
+      const datePart = new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "short",
+        timeZone: tz,
+      }).format(d);
+      const timePart = new Intl.DateTimeFormat("en-US", {
         hour: "numeric",
         minute: "2-digit",
         hour12: true,
+        timeZone: tz,
         timeZoneName: "short",
       }).format(d);
       return `${datePart}, ${timePart}`;
@@ -242,6 +253,10 @@
     if (!bellCount && !bellSidebarBadge) return;
     try {
       const resp = await fetch("/api/notifications/unread-count", { credentials: "same-origin" });
+      if (resp.status === 401) {
+        window.location.href = "/login?err=" + encodeURIComponent("Your session has expired. Please sign in again.");
+        return;
+      }
       if (!resp.ok) return;
       const data = await resp.json();
       setUnreadBadges(data.unread_count);
@@ -254,6 +269,10 @@
     if (!bellList) return;
     try {
       const resp = await fetch("/api/notifications/latest", { credentials: "same-origin" });
+      if (resp.status === 401) {
+        window.location.href = "/login?err=" + encodeURIComponent("Your session has expired. Please sign in again.");
+        return;
+      }
       if (!resp.ok) return;
       const data = await resp.json();
       const items = (data.items || []).slice(0, 5);

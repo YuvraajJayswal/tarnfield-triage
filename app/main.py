@@ -48,9 +48,11 @@ from app.domain.constants import (
     UserRole,
 )
 from app.domain.rules import DomainRuleError, open_discrepancies, working_days_elapsed
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.models import (
     AppetiteEvaluation,
     AppetiteGuide,
+    AppSetting,
     AppUser,
     AuditEvent,
     AuditRecord,
@@ -75,6 +77,8 @@ from app.seed import SEED_USERS, seed_initial_data
 from app.services.auth import (
     CSRF_COOKIE_NAME,
     SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    create_app_session_token,
     generate_csrf_token,
     get_current_user,
     neon_auth_sign_in,
@@ -116,6 +120,7 @@ from app.services.workflow import (
 )
 
 from app.presentation import (
+    TIMEZONE_OPTIONS,
     batch_status_label,
     fmt_datetime,
     register_template_helpers,
@@ -148,6 +153,53 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Tarnfield Commercial Insurance", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
+_ALLOWED_TIMEZONES = {tz for tz, _label in TIMEZONE_OPTIONS}
+_cached_workspace_tz: tuple[str, float] = ("Asia/Kolkata", 0.0)
+
+
+def get_workspace_timezone(db: Session | None = None) -> str:
+    """Read configured workspace timezone from app_settings (cached 30s, defaults to Asia/Kolkata)."""
+    global _cached_workspace_tz
+    import time
+
+    now = time.monotonic()
+    cached_val, cached_at = _cached_workspace_tz
+    if now - cached_at < 30.0 and cached_val:
+        return cached_val
+    try:
+        if db is not None:
+            row = db.get(AppSetting, "workspace_timezone")
+            tz = row.value.strip() if row and row.value else "Asia/Kolkata"
+        else:
+            with get_session_factory()() as s:
+                row = s.get(AppSetting, "workspace_timezone")
+                tz = row.value.strip() if row and row.value else "Asia/Kolkata"
+    except Exception:
+        tz = cached_val or "Asia/Kolkata"
+    _cached_workspace_tz = (tz, now)
+    return tz
+
+
+def _invalidate_workspace_tz_cache(new_tz: str) -> None:
+    global _cached_workspace_tz
+    import time
+
+    _cached_workspace_tz = (new_tz, time.monotonic())
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_handler(request: Request, exc: StarletteHTTPException):
+    accept = (request.headers.get("accept") or "").lower()
+    is_api = request.url.path.startswith("/api/") or request.url.path.startswith("/auth/")
+    wants_json = "application/json" in accept and "text/html" not in accept
+    if exc.status_code == 401 and not is_api and not wants_json and request.method in {"GET", "HEAD"}:
+        msg = quote_plus("Your session has expired. Please sign in again.")
+        resp = RedirectResponse(url=f"/login?err={msg}", status_code=302)
+        resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
+        resp.delete_cookie(CSRF_COOKIE_NAME, path="/")
+        return resp
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
 
 def _try_get_user(request: Request, db: Session) -> AppUser | None:
     try:
@@ -166,9 +218,11 @@ def _asset_version() -> int:
 
 
 def _base_ctx(request: Request, user: AppUser | None, **extra: Any) -> dict[str, Any]:
+    tz = extra.pop("workspace_tz", None) or get_workspace_timezone()
     ctx: dict[str, Any] = {
         "request": request,
         "user": user,
+        "workspace_tz": tz,
         "email_enabled": get_settings().email_enabled,
         "open_file_cap": OPEN_FILE_CAP,
         "asset_ver": _asset_version(),
@@ -215,10 +269,11 @@ def login_page(request: Request, db: Session = Depends(get_db)):
     if existing is not None:
         dest = "/audit" if existing.role == UserRole.COMPLIANCE.value else "/dashboard"
         return RedirectResponse(url=dest, status_code=302)
+    err_msg = request.query_params.get("error") or request.query_params.get("err")
     return templates.TemplateResponse(
         request,
         "login.html",
-        _base_ctx(request, None, error=request.query_params.get("error"), email_value=""),
+        _base_ctx(request, None, error=err_msg, email_value=""),
     )
 
 
@@ -278,12 +333,18 @@ async def auth_login(
         user.neon_auth_user_id = sub
         db.commit()
 
+    session_token = (
+        create_app_session_token(user_id=str(user.id), neon_sub=sub, email=user.email)
+        if settings.app_session_secret
+        else token
+    )
     csrf_token = generate_csrf_token(str(user.id)) if settings.app_session_secret else secrets.token_hex(16)
     dest = "/audit" if user.role == UserRole.COMPLIANCE.value else "/dashboard"
     resp = RedirectResponse(url=dest, status_code=302)
     resp.set_cookie(
         SESSION_COOKIE_NAME,
-        token,
+        session_token,
+        max_age=SESSION_TTL_SECONDS,
         httponly=True,
         secure=settings.cookie_secure,
         samesite="lax",
@@ -292,6 +353,7 @@ async def auth_login(
     resp.set_cookie(
         CSRF_COOKIE_NAME,
         csrf_token,
+        max_age=SESSION_TTL_SECONDS,
         httponly=False,
         secure=settings.cookie_secure,
         samesite="lax",
@@ -1507,8 +1569,11 @@ def _render_inbox(request: Request, user: AppUser, db: Session) -> HTMLResponse:
     users_map = {u.id: u for u in users}
     pending_meta = {sub.id: get_current_extraction(db, sub.id) for sub in pending_subs}
 
+    workspace_tz = get_workspace_timezone(db)
     last_checked_iso = utc_iso(_last_mail_check_at) if _last_mail_check_at else ""
-    last_checked_display = fmt_datetime(_last_mail_check_at) if _last_mail_check_at else "Not checked yet"
+    last_checked_display = (
+        fmt_datetime(_last_mail_check_at, workspace_tz) if _last_mail_check_at else "Not checked yet"
+    )
     settings = get_settings()
 
     return templates.TemplateResponse(
@@ -1517,6 +1582,7 @@ def _render_inbox(request: Request, user: AppUser, db: Session) -> HTMLResponse:
         _base_ctx(
             request,
             user,
+            workspace_tz=workspace_tz,
             inbox_rows=inbox_rows,
             outbox_count=outbox_count,
             active_guide=active_guide,
@@ -1657,41 +1723,96 @@ def api_inbox_attachment_download(
     )
 
 
-@app.get("/team", response_class=HTMLResponse)
-def team_page(
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(
     request: Request,
-    user: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    users = db.execute(select(AppUser).order_by(AppUser.role, AppUser.full_name)).scalars().all()
-    open_vals = [s.value for s in OPEN_STATUSES]
-    counts_rows = db.execute(
-        select(Submission.assigned_to_user_id, func.count(Submission.id))
-        .where(Submission.status.in_(open_vals))
-        .group_by(Submission.assigned_to_user_id)
-    ).all()
-    counts_map = {uid: int(c) for uid, c in counts_rows if uid is not None}
-
-    team_rows = [{"user": u, "open_count": counts_map.get(u.id, 0)} for u in users]
-    pool_users = [u for u in users if u.is_active and u.in_round_robin_pool]
-    tier_counts = {
-        "UNDERWRITER": sum(1 for u in pool_users if u.role == "UNDERWRITER"),
-        "SENIOR_UNDERWRITER": sum(1 for u in pool_users if u.role == "SENIOR_UNDERWRITER"),
-        "CUO": sum(1 for u in pool_users if u.role == "CUO"),
+    workspace_tz = get_workspace_timezone(db)
+    tz_preview = fmt_datetime(datetime.now(timezone.utc), workspace_tz)
+    ctx: dict[str, Any] = {
+        "workspace_tz": workspace_tz,
+        "timezone_options": TIMEZONE_OPTIONS,
+        "tz_preview": tz_preview,
     }
+    if user.role == UserRole.ADMIN.value:
+        users = db.execute(select(AppUser).order_by(AppUser.role, AppUser.full_name)).scalars().all()
+        open_vals = [s.value for s in OPEN_STATUSES]
+        counts_rows = db.execute(
+            select(Submission.assigned_to_user_id, func.count(Submission.id))
+            .where(Submission.status.in_(open_vals))
+            .group_by(Submission.assigned_to_user_id)
+        ).all()
+        counts_map = {uid: int(c) for uid, c in counts_rows if uid is not None}
+        team_rows = [{"user": u, "open_count": counts_map.get(u.id, 0)} for u in users]
+        pool_users = [u for u in users if u.is_active and u.in_round_robin_pool]
+        ctx.update(
+            {
+                "team_rows": team_rows,
+                "pool_count": len(pool_users),
+                "all_roles": [r.value for r in UserRole],
+            }
+        )
+    return templates.TemplateResponse(request, "settings.html", _base_ctx(request, user, **ctx))
 
-    return templates.TemplateResponse(
-        request,
-        "team.html",
-        _base_ctx(
-            request,
-            user,
-            team_rows=team_rows,
-            pool_count=len(pool_users),
-            tier_counts=tier_counts,
-            all_roles=[r.value for r in UserRole],
-        ),
+
+@app.post("/api/settings/profile", dependencies=[Depends(require_csrf)])
+def api_settings_update_profile(
+    full_name: str = Form(...),
+    user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    clean_name = full_name.strip()[:120]
+    if not clean_name:
+        return RedirectResponse(url="/settings?err=Full+name+cannot+be+empty.", status_code=303)
+    user.full_name = clean_name
+    if user.neon_auth_user_id:
+        try:
+            db.execute(
+                text('UPDATE neon_auth."user" SET name = :name, "updatedAt" = now() WHERE id::text = :uid'),
+                {"name": clean_name, "uid": user.neon_auth_user_id},
+            )
+        except Exception:
+            pass
+    db.commit()
+    return RedirectResponse(url="/settings?msg=Your+name+has+been+updated.", status_code=303)
+
+
+@app.post("/api/settings/timezone", dependencies=[Depends(require_csrf)])
+def api_settings_update_timezone(
+    timezone_val: str = Form(..., alias="timezone"),
+    actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    tz_clean = timezone_val.strip()
+    if tz_clean not in _ALLOWED_TIMEZONES:
+        return RedirectResponse(url="/settings?err=Unsupported+timezone+selected.", status_code=303)
+    setting = db.get(AppSetting, "workspace_timezone")
+    if setting is None:
+        setting = AppSetting(key="workspace_timezone", value=tz_clean, updated_by_user_id=actor.id)
+        db.add(setting)
+    else:
+        setting.value = tz_clean
+        setting.updated_by_user_id = actor.id
+    db.add(
+        AuditEvent(
+            event_type="SETTINGS_UPDATED",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={"summary": f"Updated workspace timezone to {tz_clean}."},
+        )
     )
+    db.commit()
+    _invalidate_workspace_tz_cache(tz_clean)
+    return RedirectResponse(url=f"/settings?msg={quote_plus('Workspace timezone updated.')}", status_code=303)
+
+
+@app.get("/team", response_class=HTMLResponse)
+def team_page(
+    _user: AppUser = Depends(require_roles(UserRole.ADMIN)),
+):
+    return RedirectResponse(url="/settings#team", status_code=302)
 
 
 @app.post("/api/team/add", dependencies=[Depends(require_csrf)])
@@ -1705,10 +1826,10 @@ def api_team_add(
 ):
     clean_email = email.strip().lower()
     if not clean_email or "@" not in clean_email:
-        return RedirectResponse(url="/team?err=Enter+a+valid+work+email+address.", status_code=303)
+        return RedirectResponse(url="/settings?err=Enter+a+valid+work+email+address.#team", status_code=303)
     exists = db.execute(select(AppUser).where(AppUser.email == clean_email)).scalar_one_or_none()
     if exists is not None:
-        return RedirectResponse(url="/team?err=A+team+member+with+that+email+already+exists.", status_code=303)
+        return RedirectResponse(url="/settings?err=A+team+member+with+that+email+already+exists.#team", status_code=303)
     new_role = UserRole(role).value
     u = AppUser(
         full_name=full_name.strip(),
@@ -1728,7 +1849,7 @@ def api_team_add(
         )
     )
     db.commit()
-    return RedirectResponse(url="/team?msg=Team+member+added.", status_code=303)
+    return RedirectResponse(url="/settings?msg=Team+member+added.#team", status_code=303)
 
 
 @app.post("/api/admin/users/{target_user_id}", dependencies=[Depends(require_csrf)])
@@ -1736,6 +1857,7 @@ def api_admin_update_user(
     target_user_id: uuid.UUID,
     role: str = Form(...),
     full_name: str = Form(""),
+    email: str = Form(""),
     is_active: bool = Form(False),
     in_round_robin_pool: bool = Form(False),
     actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
@@ -1757,7 +1879,7 @@ def api_admin_update_user(
         ).scalar_one()
         if int(other_admins) == 0:
             return RedirectResponse(
-                url="/team?err=Cannot+remove+or+deactivate+the+last+active+Operations+Admin.",
+                url="/settings?err=Cannot+remove+or+deactivate+the+last+active+Operations+Admin.#team",
                 status_code=303,
             )
 
@@ -1771,12 +1893,43 @@ def api_admin_update_user(
         ).scalar_one()
         if int(other_cuos) == 0:
             return RedirectResponse(
-                url="/team?err=Cannot+remove+or+deactivate+the+last+active+user+with+Above+%2450M+authority.",
+                url="/settings?err=Cannot+remove+or+deactivate+the+last+active+user+with+Above+%2450M+authority.#team",
                 status_code=303,
             )
 
+    clean_email = email.strip().lower()
+    if clean_email and clean_email != target.email:
+        if "@" not in clean_email:
+            return RedirectResponse(url="/settings?err=Enter+a+valid+work+email+address.#team", status_code=303)
+        dup = db.execute(
+            select(AppUser.id).where(AppUser.email == clean_email, AppUser.id != target.id)
+        ).first()
+        if dup is not None:
+            return RedirectResponse(
+                url="/settings?err=Another+team+member+already+uses+that+email.#team",
+                status_code=303,
+            )
+        target.email = clean_email
+        if target.neon_auth_user_id:
+            try:
+                db.execute(
+                    text('UPDATE neon_auth."user" SET email = :email, "updatedAt" = now() WHERE id::text = :uid'),
+                    {"email": clean_email, "uid": target.neon_auth_user_id},
+                )
+            except Exception:
+                pass
+
     if full_name.strip():
         target.full_name = full_name.strip()
+        if target.neon_auth_user_id:
+            try:
+                db.execute(
+                    text('UPDATE neon_auth."user" SET name = :name, "updatedAt" = now() WHERE id::text = :uid'),
+                    {"name": target.full_name, "uid": target.neon_auth_user_id},
+                )
+            except Exception:
+                pass
+
     target.role = new_role
     target.is_active = is_active
     target.in_round_robin_pool = in_round_robin_pool
@@ -1786,12 +1939,12 @@ def api_admin_update_user(
             actor_user_id=actor.id,
             actor_email=actor.email,
             details_json={
-                "summary": f"Updated {target.full_name}: role={new_role}, active={is_active}, rotation={in_round_robin_pool}."
+                "summary": f"Updated {target.full_name} ({target.email}): role={new_role}, active={is_active}, rotation={in_round_robin_pool}."
             },
         )
     )
     db.commit()
-    return RedirectResponse(url="/team?msg=Team+member+updated.", status_code=303)
+    return RedirectResponse(url="/settings?msg=Team+member+updated.#team", status_code=303)
 
 
 @app.get("/documents", response_class=HTMLResponse)
