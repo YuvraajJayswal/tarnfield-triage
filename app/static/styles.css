@@ -351,7 +351,7 @@ code, .mono {
   text-overflow: ellipsis;
 }
 .sidebar-user-role {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -915,18 +915,11 @@ input[type="checkbox"] {
   -webkit-overflow-scrolling: touch;
 }
 .table-scroll {
-  max-height: 580px;
-  overflow: auto;
-  scrollbar-gutter: stable;
-}
-.table-scroll thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface-alt);
+  overflow-x: auto;
+  overflow-y: visible;
 }
 .cell-wrap {
-  max-width: 280px;
+  max-width: 260px;
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -937,25 +930,25 @@ table {
   font-size: 13px;
 }
 thead th {
-  position: sticky;
-  top: 0;
   background: var(--surface-alt);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   text-align: left;
-  padding: 10px 14px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 tbody td {
-  padding: 12px 14px;
+  padding: 11px 12px;
   border-bottom: 1px solid #f1f5f9;
   vertical-align: middle;
   color: var(--text);
 }
+thead th:first-child, tbody td:first-child { padding-left: 18px; }
+thead th:last-child, tbody td:last-child { padding-right: 18px; }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover td { background: #f8fafc; }
 tbody tr.clickable-row { cursor: pointer; }
@@ -1135,7 +1128,7 @@ tbody tr.clickable-row { cursor: pointer; }
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 12px 14px;
+  padding: 11px 12px;
 }
 .kv-label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
 .kv-val { font-size: 13.5px; font-weight: 600; color: var(--text); margin-top: 2px; word-break: break-word; }

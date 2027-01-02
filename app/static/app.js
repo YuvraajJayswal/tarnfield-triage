@@ -54,7 +54,6 @@
         minute: "2-digit",
         hour12: true,
         timeZone: tz,
-        timeZoneName: "short",
       }).format(d);
       return `${datePart}, ${timePart}`;
     } catch (_e) {
@@ -63,9 +62,13 @@
   }
 
   function applyLocalTimes(root) {
+    const tz = getWorkspaceTz();
     (root || document).querySelectorAll("[data-utc-time]").forEach((el) => {
       const iso = el.getAttribute("data-utc-time");
-      if (iso) el.textContent = formatLocalTime(iso);
+      if (iso) {
+        el.textContent = formatLocalTime(iso);
+        el.setAttribute("title", "Timezone: " + tz);
+      }
     });
   }
 

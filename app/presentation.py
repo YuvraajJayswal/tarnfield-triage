@@ -475,7 +475,7 @@ def fmt_datetime(val: Any, tz_name: str = "Asia/Kolkata") -> str:
             local_dt = utc_dt.astimezone(ZoneInfo(tz_name or "Asia/Kolkata"))
         except Exception:
             local_dt = utc_dt.astimezone(ZoneInfo("Asia/Kolkata"))
-        return local_dt.strftime("%d %b, %I:%M %p %Z").replace(" 0", " ")
+        return local_dt.strftime("%d %b, %I:%M %p").replace(" 0", " ").lstrip("0")
     return str(val)
 
 

@@ -8,7 +8,7 @@
     <p>
       {% if imap_ready %}Gmail shared inbox connected{% else %}Connect Gmail IMAP to sync live mail{% endif %}
       &middot; {% if smtp_ready %}Broker emails send via SMTP{% else %}Broker emails logged only{% endif %}
-      &middot; Last checked: <span data-utc-time="{{ last_checked_iso }}">{{ last_checked_display }}</span>
+      &middot; Times in {{ workspace_tz|replace('_', ' ') }}
     </p>
   </div>
   {% if user.role == 'ADMIN' %}
