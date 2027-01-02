@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% block title %}Help &amp; guide — Tarnfield Commercial Insurance{% endblock %}
+{% block page_heading %}Help &amp; guide{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Help &amp; guide</h1>
+    <p>Everything you need to understand this workspace, your role, and how submissions move from inbox to decision.</p>
+  </div>
+  <div class="page-header-actions">
+    <a class="btn btn-secondary btn-sm" href="{{ role_guide.home_url }}">{{ role_guide.home_label }}</a>
+  </div>
+</div>
+
+{# Highlighted Role-Specific Quick Start #}
+<div class="card" style="border-left:4px solid var(--brand);">
+  <div class="card-header" style="margin-bottom:10px;">
+    <div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+        <span class="pill pill-blue">Your role</span>
+        <span class="muted text-xs">Signed in as <strong>{{ user.full_name }}</strong> ({{ user.email }})</span>
+      </div>
+      <h2 class="card-title" style="font-size:18px;">{{ user.role|role_label }}</h2>
+      <p class="card-subtitle">{{ role_guide.tagline }}</p>
+    </div>
+    {% if role_guide.in_pool %}
+    <span class="pill pill-green">Rotation pool</span>
+    {% endif %}
+  </div>
+
+  <div class="grid-2" style="gap:18px; margin-bottom:14px;">
+    <div>
+      <div class="kv-label" style="margin-bottom:6px;">What you can do</div>
+      <ul style="margin:0; padding-left:18px; font-size:13.5px; line-height:1.55;">
+        {% for item in role_guide.can_do %}
+        <li style="margin-bottom:4px;">{{ item }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    <div>
+      <div class="kv-label" style="margin-bottom:6px;">Boundaries &amp; guardrails</div>
+      <ul style="margin:0; padding-left:18px; font-size:13.5px; line-height:1.55; color:var(--text-secondary);">
+        {% for item in role_guide.cannot_do %}
+        <li style="margin-bottom:4px;">{{ item }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+
+  <div style="background:var(--surface-alt); border:1px solid var(--border); border-radius:8px; padding:12px 14px;">
+    <div class="kv-label" style="margin-bottom:6px;">Recommended walkthrough for {{ user.role|role_label }}</div>
+    <ol style="margin:0; padding-left:18px; font-size:13px; line-height:1.6;">
+      {% for step in role_guide.steps %}
+      <li style="margin-bottom:3px;">{{ step }}</li>
+      {% endfor %}
+    </ol>
+    {% if sample_links %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center;">
+      <span class="muted text-xs" style="font-weight:600;">Quick jump:</span>
+      {% for lnk in sample_links %}
+      <a class="btn btn-secondary btn-sm" href="{{ lnk.url }}">{{ lnk.label }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{# Visual Workflow Overview #}
+<div class="card">
+  <div class="card-header" style="margin-bottom:12px;">
+    <div>
+      <h2 class="card-title">How a submission moves through Tarnfield</h2>
+      <p class="card-subtitle">Every submission passes explicit human checkpoints — AI assists with reading and drafting, never making final underwriting decisions.</p>
+    </div>
+  </div>
+  <div class="stepper-chevron" aria-label="Workflow overview" style="margin-bottom:10px;">
+    <div class="chevron-step done">
+      <div class="chevron-label">Shared inbox</div>
+      <div class="chevron-sub">Fetch &amp; AI tag</div>
+    </div>
+    <div class="chevron-step done">
+      <div class="chevron-label">Read &amp; verify</div>
+      <div class="chevron-sub">Quotes &amp; conflicts</div>
+    </div>
+    <div class="chevron-step done">
+      <div class="chevron-label">Rules &amp; routing</div>
+      <div class="chevron-sub">Appetite &amp; authority</div>
+    </div>
+    <div class="chevron-step done">
+      <div class="chevron-label">Broker follow-up</div>
+      <div class="chevron-sub">Only if missing</div>
+    </div>
+    <div class="chevron-step done">
+      <div class="chevron-label">Decision &amp; audit</div>
+      <div class="chevron-sub">Immutable record</div>
+    </div>
+  </div>
+  <div class="summary-strip" style="margin:8px 0 0;">
+    <span>Team roster: <strong>{{ user_count }}</strong></span>
+    <span>Inbox emails: <strong>{{ inbox_sub_count }}</strong> submission &middot; <strong>{{ inbox_irr_count }}</strong> irrelevant</span>
+    <span>Submissions: <strong>{{ sub_count }}</strong></span>
+    <span>Active appetite guide: <strong>{{ active_guide.version if active_guide else 'v1.0' }}</strong></span>
+  </div>
+</div>
+
+{# AI vs Deterministic Rules #}
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header" style="margin-bottom:8px;">
+      <div>
+        <h2 class="card-title">Where AI is used</h2>
+        <p class="card-subtitle">Powered by Google Gemini (<code>{{ model_name }}</code>).</p>
+      </div>
+      <span class="pill pill-blue">5 components</span>
+    </div>
+    <ul style="margin:0; padding-left:18px; font-size:13px; line-height:1.6;">
+      <li><strong>Email classifier:</strong> Tags shared-inbox messages as <em>Submission</em> or <em>Irrelevant</em> (manual override supported).</li>
+      <li><strong>Document reader:</strong> Extracts business details from PDFs (including scanned pages) and Excel schedules with verbatim source quotes.</li>
+      <li><strong>Eligibility explanation:</strong> Writes a concise rationale summarizing the rule outcomes.</li>
+      <li><strong>Broker follow-up draft:</strong> Composes an email listing only the missing required items.</li>
+      <li><strong>Appetite guide parser:</strong> Reads uploaded PDF, Markdown, or text guides into structured rules for Admin review &amp; activation.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <div class="card-header" style="margin-bottom:8px;">
+      <div>
+        <h2 class="card-title">What stays strictly rule-based</h2>
+        <p class="card-subtitle">Deterministic Python checks — never delegated to an LLM.</p>
+      </div>
+      <span class="pill pill-green">Auditable</span>
+    </div>
+    <ul style="margin:0; padding-left:18px; font-size:13px; line-height:1.6;">
+      <li><strong>Verbatim quote check:</strong> Flags any extracted citation that does not match the source document.</li>
+      <li><strong>TIV &amp; conflict math:</strong> Re-sums property schedules and blocks review exit until discrepancies are resolved with a note.</li>
+      <li><strong>Appetite &amp; authority:</strong> Computes <em>Eligible</em> / <em>Refer</em> / <em>Outside appetite</em> and routes by TIV (&le;$10M UW, $10M–$50M Senior UW, &gt;$50M CUO).</li>
+      <li><strong>Workload &amp; SLA:</strong> Round-robin assignment with open-file cap ({{ open_file_cap }}) and 10-working-day broker window (excluding weekends &amp; US holidays).</li>
+      <li><strong>Handoff &amp; audit locks:</strong> Assistants cannot pass incomplete files; decisions are append-only with optimistic concurrency checks.</li>
+    </ul>
+  </div>
+</div>
+
+{# All Roles Comparison Table #}
+<div class="card card-flush">
+  <div class="card-header" style="padding:18px 20px 12px;">
+    <div>
+      <h2 class="card-title">All roles &amp; workspace access</h2>
+      <p class="card-subtitle">Compare what each team member sees when signed in.</p>
+    </div>
+  </div>
+  <div class="table-wrap table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Role</th>
+          <th>Sample account</th>
+          <th>Default page</th>
+          <th>Key responsibilities</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in all_role_rows %}
+        <tr {% if row.code == user.role %}style="background:var(--brand-soft);"{% endif %}>
+          <td class="nowrap">
+            <strong>{{ row.label }}</strong>
+            {% if row.code == user.role %}<span class="pill pill-blue" style="margin-left:6px;">You</span>{% endif %}
+          </td>
+          <td class="mono text-xs nowrap">{{ row.email }}</td>
+          <td class="nowrap">{{ row.landing }}</td>
+          <td class="cell-wrap">{{ row.summary }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{# Active Appetite Snapshot + Honest Integration Status #}
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header" style="margin-bottom:8px;">
+      <div>
+        <h2 class="card-title">Active appetite snapshot</h2>
+        <p class="card-subtitle">Live rules used for every eligibility check.</p>
+      </div>
+      <span class="pill pill-green">{{ active_guide.version if active_guide else 'v1.0' }}</span>
+    </div>
+    {% if active_guide and active_guide.rules_json %}
+    {% set r = active_guide.rules_json %}
+    <div class="kv-grid">
+      <div>
+        <div class="kv-label">Eligible states</div>
+        <div class="kv-val">{{ (r.eligible_states or [])|join(', ') or '—' }}</div>
+      </div>
+      <div>
+        <div class="kv-label">Refer states</div>
+        <div class="kv-val">{{ (r.refer_states or [])|join(', ') or '—' }}</div>
+      </div>
+      <div>
+        <div class="kv-label">Min year built</div>
+        <div class="kv-val">{{ r.min_year_built or '—' }}</div>
+      </div>
+      <div>
+        <div class="kv-label">Claim refer rule</div>
+        <div class="kv-val">&gt; {{ r.claim_threshold_usd|fmt_currency(0) }} in {{ r.claim_lookback_years or 5 }} yrs</div>
+      </div>
+      <div>
+        <div class="kv-label">UW max TIV</div>
+        <div class="kv-val">{{ r.authority_underwriter_max_usd|fmt_currency(0) }}</div>
+      </div>
+      <div>
+        <div class="kv-label">Senior UW max TIV</div>
+        <div class="kv-val">{{ r.authority_senior_max_usd|fmt_currency(0) }}</div>
+      </div>
+    </div>
+    {% if user.role == 'ADMIN' %}
+    <div style="margin-top:12px;">
+      <a class="btn btn-secondary btn-sm" href="/settings#appetite">Manage or upload appetite guide</a>
+    </div>
+    {% endif %}
+    {% else %}
+    <p class="muted text-sm">Using default appetite guide v1.0.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-header" style="margin-bottom:8px;">
+      <div>
+        <h2 class="card-title">Live vs. simulated connections</h2>
+        <p class="card-subtitle">Transparent status of external integrations in this environment.</p>
+      </div>
+    </div>
+    <ul style="margin:0; padding-left:18px; font-size:13px; line-height:1.6;">
+      <li><strong>Shared inbox sync (IMAP):</strong> {% if imap_ready %}<span class="pill pill-green">Live</span>{% else %}<span class="pill pill-gray">Off</span>{% endif %} &mdash; read-only fetch from <span class="mono">{{ shared_inbox_email or 'configured inbox' }}</span> every 3 hours.</li>
+      <li><strong>Outbound broker SMTP:</strong> {% if smtp_ready %}<span class="pill pill-green">Live</span>{% else %}<span class="pill pill-amber">Mail-app handoff</span>{% endif %} &mdash; {% if smtp_ready %}sends directly with auto-CC{% else %}pre-fills Gmail/Outlook/mail app with <code>[SUB-XXXX]</code> and shared-inbox CC, then logs the follow-up{% endif %}.</li>
+      <li><strong>Personal Google / Outlook connect:</strong> Stores provider &amp; address only in Settings (no passwords or OAuth tokens stored).</li>
+      <li><strong>Policy system write-back:</strong> Saved to an internal stub table after a human decision is logged in the audit ledger.</li>
+      <li><strong>System notifications:</strong> Logged to the internal Outbox and shown live under the Notifications bell.</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}

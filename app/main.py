@@ -1902,6 +1902,205 @@ def get_user_email_connection(db: Session, user_id: uuid.UUID) -> dict[str, str]
     }
 
 
+_ROLE_HELP_GUIDES: dict[str, dict[str, Any]] = {
+    UserRole.ASSISTANT.value: {
+        "home_url": "/my-queue",
+        "home_label": "Open my queue",
+        "in_pool": False,
+        "tagline": "You are the first reviewer on every incoming submission — verify facts, chase missing info, and hand complete files to an underwriter.",
+        "can_do": [
+            "Review submissions assigned to you in My queue.",
+            "Confirm extracted fields against verbatim source quotes and fix values if needed.",
+            "Resolve open TIV or data conflicts with a short written note.",
+            "Request missing required details from the broker (with submission ID & shared-inbox auto-CC).",
+            "Pass complete, verified submissions to an Underwriter, Senior UW, or CUO.",
+        ],
+        "cannot_do": [
+            "Cannot pass a submission to an underwriter while required details are missing or conflicts remain open.",
+            "Cannot record final Quote, Decline, or Refer decisions.",
+            "Cannot view or edit Admin team, timezone, or appetite guide settings.",
+        ],
+        "steps": [
+            "Open My queue to see only the submissions assigned to you.",
+            "Open a complete file: notice the Broker follow-up card stays hidden and Pass to underwriter is ready.",
+            "Open a file missing required info (like Year built): the Broker follow-up card appears with [SUB-XXXX], shared-inbox CC, copy buttons, and Open in Gmail / Outlook / mail app — and Pass to underwriter is locked.",
+            "Connect your own Google or Outlook email in Settings so follow-ups pre-fill your preferred mail app.",
+        ],
+    },
+    UserRole.UNDERWRITER.value: {
+        "home_url": "/my-queue",
+        "home_label": "Open my queue",
+        "in_pool": True,
+        "tagline": "You evaluate standard commercial submissions up to $10M TIV and record final underwriting decisions.",
+        "can_do": [
+            "Review files assigned to you in My queue.",
+            "Confirm eligibility rules and request missing broker follow-ups when needed.",
+            "Record Quote, Decline (with rule-matched reason code), or Refer decisions into the permanent audit log.",
+            "Write the internal policy record stub after a decision is saved.",
+        ],
+        "cannot_do": [
+            "Cannot approve risks above $10M TIV without escalation to Senior Underwriter or CUO.",
+            "Cannot record a Decline without a matching outside-appetite rule or closed-incomplete status.",
+            "Cannot modify Admin team, timezone, or appetite guide settings.",
+        ],
+        "steps": [
+            "Open My queue to view submissions routed to your authority tier.",
+            "Review extracted values, source quotes, and appetite rule outcomes.",
+            "Confirm eligibility, then record Quote, Decline, or Refer with a brief note.",
+            "After saving a decision, write the internal policy record stub and verify it in the Audit log.",
+        ],
+    },
+    UserRole.SENIOR_UNDERWRITER.value: {
+        "home_url": "/my-queue",
+        "home_label": "Open my queue",
+        "in_pool": True,
+        "tagline": "You handle mid-to-large submissions ($10M–$50M TIV), referrals, and team escalations.",
+        "can_do": [
+            "Review and decide submissions up to $50M TIV and referred risks.",
+            "Reassign or hand off submissions across the underwriting team.",
+            "Escalate risks above $50M or appetite exceptions to the CUO.",
+            "View Intake Inbox operational status (via /admin).",
+        ],
+        "cannot_do": [
+            "Cannot approve risks above $50M TIV or grant appetite exceptions (CUO authority).",
+            "Cannot alter Admin workspace timezone or appetite guide configuration.",
+        ],
+        "steps": [
+            "Open My queue to inspect $10M–$50M and referred files assigned to you.",
+            "Verify TIV, loss history, and conflict resolutions before confirming eligibility.",
+            "Escalate exceptions to the CUO or record your final decision into the read-only audit log.",
+        ],
+    },
+    UserRole.CUO.value: {
+        "home_url": "/dashboard",
+        "home_label": "Open dashboard",
+        "in_pool": True,
+        "tagline": "You hold top underwriting authority (>$50M TIV and appetite exceptions) with full portfolio visibility.",
+        "can_do": [
+            "Monitor the entire underwriting queue on the Dashboard and Intake Inbox.",
+            "Decide submissions over $50M TIV and referred appetite exceptions.",
+            "Override AI email tags manually and reassign submissions across the team.",
+            "Inspect the Audit log and Accuracy evaluation benchmarks.",
+        ],
+        "cannot_do": [
+            "Cannot edit historic append-only audit records.",
+            "Cannot modify Admin team roster or workspace settings.",
+        ],
+        "steps": [
+            "Start on Dashboard for org-wide counts, authority tiers, and open files.",
+            "Check Intake inbox to review AI-classified submissions vs. irrelevant emails.",
+            "Open any >$50M submission to review rules and exercise final decision authority.",
+            "Inspect Audit log and Accuracy evaluation for governance.",
+        ],
+    },
+    UserRole.COMPLIANCE.value: {
+        "home_url": "/dashboard",
+        "home_label": "Open dashboard",
+        "in_pool": False,
+        "tagline": "You have strictly read-only oversight across submissions, decisions, audit records, and evaluation metrics.",
+        "can_do": [
+            "Browse the Dashboard and open any submission in read-only mode.",
+            "Filter the permanent Audit log by date, decision, eligibility, or override.",
+            "Draw deterministic seeded audit samples and export CSV reports.",
+            "Review Accuracy evaluation results and methodology caveats.",
+        ],
+        "cannot_do": [
+            "Cannot edit submissions, resolve conflicts, send broker follow-ups, or record decisions.",
+            "Cannot change team, email, or appetite settings.",
+        ],
+        "steps": [
+            "Open Dashboard to confirm visibility into all submissions without action buttons.",
+            "Open Audit log to inspect decided files, apply filters, run a seeded sample, and export CSV.",
+            "Open Accuracy evaluation to review benchmark scores and the team-authored caveat.",
+        ],
+    },
+    UserRole.ADMIN.value: {
+        "home_url": "/dashboard",
+        "home_label": "Open dashboard",
+        "in_pool": False,
+        "tagline": "You operate the intake pipeline, workspace configuration, team roster, and versioned appetite guides.",
+        "can_do": [
+            "Sync the shared inbox, review AI tags, trigger batches, and run SLA follow-up checks.",
+            "Configure workspace timezone and shared-inbox IMAP/auto-CC settings.",
+            "Upload PDF/Markdown/TXT appetite guides for AI parsing, or switch between saved versions.",
+            "Manage all 27 team members (names, emails, designations, rotation pool).",
+            "Inspect the Outbox, Audit log, and Accuracy evaluation.",
+        ],
+        "cannot_do": [
+            "Cannot edit or delete historic append-only audit records.",
+            "Cannot store email passwords in the database (managed strictly in environment variables).",
+        ],
+        "steps": [
+            "Open Intake inbox to inspect real emails tagged Submission vs. Irrelevant and test manual tag overrides.",
+            "Open Settings → Appetite guide to view active rules, check version history, or upload a new PDF/MD/TXT guide.",
+            "Open Settings → Team management to inspect all 27 users and rotation membership.",
+            "Open Audit log and Accuracy evaluation to verify governance and model metrics.",
+        ],
+    },
+}
+
+_ALL_ROLE_ROWS: list[dict[str, str]] = [
+    {"code": "ASSISTANT", "label": "Underwriting Assistant", "email": "maya.patel@tarnfield.com", "landing": "My queue", "summary": "First reviewer: verifies quotes, chases missing broker info, hands off complete files."},
+    {"code": "UNDERWRITER", "label": "Underwriter", "email": "jordan.brooks@tarnfield.com", "landing": "My queue", "summary": "Decides standard risks up to $10M TIV and writes policy stubs."},
+    {"code": "SENIOR_UNDERWRITER", "label": "Senior Underwriter", "email": "alex.morales@tarnfield.com", "landing": "My queue", "summary": "Handles $10M–$50M TIV, referrals, and team reassignments."},
+    {"code": "CUO", "label": "Chief Underwriting Officer", "email": "elena.vance@tarnfield.com", "landing": "Dashboard", "summary": "Full visibility, >$50M TIV and appetite exceptions, final authority."},
+    {"code": "COMPLIANCE", "label": "Compliance", "email": "sam.chen@tarnfield.com", "landing": "Dashboard", "summary": "Strictly read-only audit review, seeded sampling, and CSV export."},
+    {"code": "ADMIN", "label": "Operations Admin", "email": "dana.whitfield@tarnfield.com", "landing": "Dashboard", "summary": "Inbox sync, batches, team roster (27), timezone, and AI appetite guide upload."},
+]
+
+
+@app.get("/help", response_class=HTMLResponse)
+def help_page(
+    request: Request,
+    user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    role_guide = _ROLE_HELP_GUIDES.get(user.role, _ROLE_HELP_GUIDES[UserRole.ASSISTANT.value])
+    user_count = int(db.execute(select(func.count(AppUser.id)).where(AppUser.is_active.is_(True))).scalar_one())
+    inbox_sub_count = int(db.execute(select(func.count(InboxMessage.id)).where(InboxMessage.tag == "SUBMISSION")).scalar_one())
+    inbox_irr_count = int(db.execute(select(func.count(InboxMessage.id)).where(InboxMessage.tag == "IRRELEVANT")).scalar_one())
+    sub_count = int(db.execute(select(func.count(Submission.id))).scalar_one())
+    active_guide = db.execute(select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True)).limit(1)).scalar_one_or_none()
+    mail_settings = get_settings()
+
+    # Build quick-jump links to real live sample submissions if present
+    wanted = [
+        ("SUB-2027-0014", "Complete file (0014)"),
+        ("SUB-2027-0025", "CUO >$50M (0025)"),
+        ("SUB-2027-0005", "Missing info (0005)"),
+        ("SUB-2027-0023", "Conflict flag (0023)"),
+        ("SUB-2027-0004", "Declined & audited (0004)"),
+    ]
+    sample_rows = db.execute(
+        select(Submission.reference_code, Submission.id).where(
+            Submission.reference_code.in_([w[0] for w in wanted])
+        )
+    ).all()
+    by_ref = {ref: sid for ref, sid in sample_rows}
+    sample_links = [{"label": lbl, "url": f"/submissions/{by_ref[ref]}"} for ref, lbl in wanted if ref in by_ref]
+
+    return templates.TemplateResponse(
+        request,
+        "help.html",
+        _base_ctx(
+            request,
+            user,
+            role_guide=role_guide,
+            all_role_rows=_ALL_ROLE_ROWS,
+            sample_links=sample_links,
+            user_count=user_count,
+            inbox_sub_count=inbox_sub_count,
+            inbox_irr_count=inbox_irr_count,
+            sub_count=sub_count,
+            active_guide=active_guide,
+            shared_inbox_email=get_shared_inbox_email(db),
+            imap_ready=mail_settings.imap_configured,
+            smtp_ready=bool(mail_settings.email_enabled and mail_settings.smtp_configured),
+            model_name=mail_settings.gemini_model,
+        ),
+    )
+
+
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(
     request: Request,
