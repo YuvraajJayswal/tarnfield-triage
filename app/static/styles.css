@@ -1181,50 +1181,58 @@ tbody tr.clickable-row { cursor: pointer; }
   box-shadow: var(--shadow-sm);
 }
 
-/* Progress Stepper (Submission Detail) */
-.stepper {
+/* PowerPoint-Style Chevron Arrow Stepper (Submission Detail) */
+.stepper-chevron {
   display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+  align-items: stretch;
+  width: 100%;
   margin-bottom: 18px;
+  gap: 0;
+  overflow-x: auto;
+  padding-bottom: 2px;
 }
-.step-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 13px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-.step-item.done {
-  background: var(--green-bg);
-  color: var(--green-fg);
-  border-color: var(--green-bd);
-}
-.step-item.current {
-  background: var(--blue-bg);
-  color: var(--brand);
-  border-color: #93b8e8;
-  font-weight: 600;
-}
-.step-num {
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--gray-bg);
-  color: var(--gray-fg);
+.chevron-step {
+  flex: 1 0 auto;
+  min-width: 128px;
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
-  font-weight: 700;
+  gap: 6px;
+  padding: 11px 22px 11px 26px;
+  margin-left: -8px;
+  background: #e8eef5;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%, 14px 50%);
 }
-.step-item.done .step-num { background: var(--green-fg); color: #fff; }
-.step-item.current .step-num { background: var(--brand); color: #fff; }
+.chevron-step:first-child {
+  margin-left: 0;
+  padding-left: 18px;
+  border-radius: 8px 0 0 8px;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%);
+}
+.chevron-step:last-child {
+  padding-right: 18px;
+  border-radius: 0 8px 8px 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 14px 50%);
+}
+.chevron-step.done {
+  background: #d1fae5;
+  color: #065f46;
+}
+.chevron-step.current {
+  background: var(--brand);
+  color: #ffffff;
+  z-index: 2;
+}
+.chevron-check {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
 
 /* Safe Markdown Document Viewer */
 .md-body { font-size: 14px; line-height: 1.65; color: var(--text-secondary); }

@@ -22,28 +22,33 @@
   </div>
 </div>
 
-{% set current_step = '' %}
-{% if sub.status == 'ASSIGNMENT_PENDING' %}{% set current_step = 'G0_ASSIGNMENT' %}
-{% elif sub.status == 'EXTRACTION_REVIEW' %}{% set current_step = 'G1_EXTRACTION' %}
-{% elif sub.status == 'APPETITE_REVIEW' %}{% set current_step = 'G2_APPETITE' %}
-{% elif sub.status == 'WAITING_ON_BROKER' %}{% set current_step = 'G3_BROKER_REQUEST' %}
-{% elif sub.status == 'READY_FOR_DECISION' %}{% set current_step = 'G4_DECISION' %}
-{% elif sub.status == 'POLICY_STUB_PENDING' %}{% set current_step = 'G5_POLICY_STUB' %}
+{% set step_list = [
+  ('G0_ASSIGNMENT', 'Assignment'),
+  ('G1_EXTRACTION', 'Verify data'),
+  ('G2_APPETITE', 'Eligibility'),
+  ('G3_BROKER_REQUEST', 'Broker follow-up'),
+  ('G4_DECISION', 'Decision'),
+  ('G5_POLICY_STUB', 'Policy record'),
+] %}
+{% set current_idx = namespace(val=-1) %}
+{% if sub.status == 'ASSIGNMENT_PENDING' %}{% set current_idx.val = 0 %}
+{% elif sub.status == 'EXTRACTION_REVIEW' %}{% set current_idx.val = 1 %}
+{% elif sub.status == 'APPETITE_REVIEW' %}{% set current_idx.val = 2 %}
+{% elif sub.status == 'WAITING_ON_BROKER' %}{% set current_idx.val = 3 %}
+{% elif sub.status == 'READY_FOR_DECISION' %}{% set current_idx.val = 4 %}
+{% elif sub.status == 'POLICY_STUB_PENDING' %}{% set current_idx.val = 5 %}
+{% elif sub.status in ['DECIDED_QUOTED', 'DECIDED_DECLINED', 'DECIDED_REFERRED'] %}{% set current_idx.val = 6 %}
 {% endif %}
 
-<div class="stepper" role="list" aria-label="Review progress">
-  {% for g, num, label in [
-    ('G0_ASSIGNMENT', '1', 'Assignment'),
-    ('G1_EXTRACTION', '2', 'Verify data'),
-    ('G2_APPETITE', '3', 'Eligibility'),
-    ('G3_BROKER_REQUEST', '4', 'Broker follow-up'),
-    ('G4_DECISION', '5', 'Decision'),
-    ('G5_POLICY_STUB', '6', 'Policy record'),
-  ] %}
-  {% set is_done = g in approved_gates %}
-  {% set is_curr = (g == current_step and not is_done) %}
-  <div class="step-item {% if is_done %}done{% elif is_curr %}current{% endif %}" role="listitem">
-    <span class="step-num">{% if is_done %}&#10003;{% else %}{{ num }}{% endif %}</span>
+<div class="stepper-chevron" role="list" aria-label="Review progress">
+  {% for g, label in step_list %}
+  {% set idx = loop.index0 %}
+  {% set is_done = (g in approved_gates) or (current_idx.val > idx) %}
+  {% set is_curr = (idx == current_idx.val and not is_done) %}
+  <div class="chevron-step {% if is_done %}done{% elif is_curr %}current{% endif %}" role="listitem">
+    {% if is_done %}
+    <svg class="chevron-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+    {% endif %}
     <span>{{ label }}</span>
   </div>
   {% endfor %}

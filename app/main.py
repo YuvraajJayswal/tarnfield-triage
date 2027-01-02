@@ -217,12 +217,41 @@ def _asset_version() -> int:
         return 1
 
 
+def _default_landing(role: str) -> str:
+    if role == UserRole.COMPLIANCE.value:
+        return "/audit"
+    if role in {UserRole.ASSISTANT.value, UserRole.UNDERWRITER.value, UserRole.SENIOR_UNDERWRITER.value}:
+        return "/my-queue"
+    return "/dashboard"
+
+
+def _get_my_queue_open_count(user: AppUser | None) -> int:
+    if user is None or user.role == UserRole.COMPLIANCE.value:
+        return 0
+    try:
+        open_vals = [s.value for s in OPEN_STATUSES]
+        with get_session_factory()() as s:
+            cnt = s.execute(
+                select(func.count(Submission.id)).where(
+                    Submission.assigned_to_user_id == user.id,
+                    Submission.status.in_(open_vals),
+                )
+            ).scalar_one()
+            return int(cnt or 0)
+    except Exception:
+        return 0
+
+
 def _base_ctx(request: Request, user: AppUser | None, **extra: Any) -> dict[str, Any]:
     tz = extra.pop("workspace_tz", None) or get_workspace_timezone()
+    my_q_cnt = extra.pop("my_queue_open_count", None)
+    if my_q_cnt is None:
+        my_q_cnt = _get_my_queue_open_count(user)
     ctx: dict[str, Any] = {
         "request": request,
         "user": user,
         "workspace_tz": tz,
+        "my_queue_open_count": my_q_cnt,
         "email_enabled": get_settings().email_enabled,
         "open_file_cap": OPEN_FILE_CAP,
         "asset_ver": _asset_version(),
@@ -339,7 +368,7 @@ async def auth_login(
         else token
     )
     csrf_token = generate_csrf_token(str(user.id)) if settings.app_session_secret else secrets.token_hex(16)
-    dest = "/audit" if user.role == UserRole.COMPLIANCE.value else "/dashboard"
+    dest = _default_landing(user.role)
     resp = RedirectResponse(url=dest, status_code=302)
     resp.set_cookie(
         SESSION_COOKIE_NAME,
@@ -375,8 +404,7 @@ def root(request: Request, db: Session = Depends(get_db)):
     existing = _try_get_user(request, db)
     if existing is None:
         return RedirectResponse(url="/login", status_code=302)
-    dest = "/audit" if existing.role == UserRole.COMPLIANCE.value else "/dashboard"
-    return RedirectResponse(url=dest, status_code=302)
+    return RedirectResponse(url=_default_landing(existing.role), status_code=302)
 
 
 # ---------------------------------------------------------------------------
@@ -499,6 +527,99 @@ def admin_outbox_page(
 # Dashboard & Submission Pages
 # ---------------------------------------------------------------------------
 
+@app.get("/my-queue", response_class=HTMLResponse)
+def my_queue_page(
+    request: Request,
+    view: str = Query("open"),
+    q: str = Query(""),
+    user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if user.role == UserRole.COMPLIANCE.value:
+        return RedirectResponse(url="/audit", status_code=302)
+
+    all_mine = db.execute(
+        select(Submission)
+        .where(Submission.assigned_to_user_id == user.id)
+        .order_by(Submission.updated_at.desc())
+        .limit(500)
+    ).scalars().all()
+
+    open_vals = {s.value for s in OPEN_STATUSES}
+    review_vals = {
+        SubmissionStatus.EXTRACTION_REVIEW.value,
+        SubmissionStatus.APPETITE_REVIEW.value,
+        SubmissionStatus.READY_FOR_DECISION.value,
+    }
+    closed_vals = {
+        SubmissionStatus.DECIDED_QUOTED.value,
+        SubmissionStatus.DECIDED_DECLINED.value,
+        SubmissionStatus.DECIDED_REFERRED.value,
+        SubmissionStatus.CLOSED_INCOMPLETE.value,
+    }
+
+    open_count = sum(1 for s in all_mine if s.status in open_vals)
+    review_count = sum(1 for s in all_mine if s.status in review_vals)
+    waiting_count = sum(1 for s in all_mine if s.status == SubmissionStatus.WAITING_ON_BROKER.value)
+    closed_count = sum(1 for s in all_mine if s.status in closed_vals)
+
+    filter_mode = view.strip().lower()
+    if filter_mode == "review":
+        filtered = [s for s in all_mine if s.status in review_vals]
+    elif filter_mode == "waiting":
+        filtered = [s for s in all_mine if s.status == SubmissionStatus.WAITING_ON_BROKER.value]
+    elif filter_mode == "closed":
+        filtered = [s for s in all_mine if s.status in closed_vals]
+    elif filter_mode == "all":
+        filtered = all_mine
+    else:
+        filter_mode = "open"
+        filtered = [s for s in all_mine if s.status in open_vals]
+
+    search_q = q.strip()
+    search_lower = search_q.lower()
+    rows = []
+    for sub in filtered:
+        ext = get_current_extraction(db, sub.id)
+        app_eval = get_current_appetite(db, sub.id)
+        insured_name = ext.insured_name if ext else None
+        if search_lower:
+            haystack = " ".join(
+                filter(None, [sub.reference_code, insured_name, sub.broker_name, sub.broker_email, sub.email_subject])
+            ).lower()
+            if search_lower not in haystack:
+                continue
+        tiv_val = ext.total_insured_value_usd if ext else None
+        tiv_display = f"${float(tiv_val):,.0f}" if tiv_val is not None else "—"
+        rows.append(
+            {
+                "sub": sub,
+                "insured_name": insured_name,
+                "appetite_result": app_eval.result if app_eval else None,
+                "tiv_display": tiv_display,
+            }
+        )
+
+    workspace_tz = get_workspace_timezone(db)
+    return templates.TemplateResponse(
+        request,
+        "my_queue.html",
+        _base_ctx(
+            request,
+            user,
+            workspace_tz=workspace_tz,
+            my_queue_open_count=open_count,
+            search_q=search_q,
+            rows=rows,
+            filter_mode=filter_mode,
+            open_count=open_count,
+            review_count=review_count,
+            waiting_count=waiting_count,
+            closed_count=closed_count,
+        ),
+    )
+
+
 @app.get("/dashboard", response_class=HTMLResponse)
 def dashboard_page(
     request: Request,
@@ -508,6 +629,13 @@ def dashboard_page(
     user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if user.role in {
+        UserRole.ASSISTANT.value,
+        UserRole.UNDERWRITER.value,
+        UserRole.SENIOR_UNDERWRITER.value,
+    }:
+        dest = f"/my-queue?q={quote_plus(q.strip())}" if q.strip() else "/my-queue"
+        return RedirectResponse(url=dest, status_code=302)
     stage_counts_rows = db.execute(
         select(Submission.status, func.count(Submission.id)).group_by(Submission.status)
     ).all()

@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}My queue — Tarnfield Commercial Insurance{% endblock %}
+{% block page_heading %}My queue{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>My queue</h1>
+    <p>Submissions currently assigned to you ({{ user.full_name }}).</p>
+  </div>
+  {% if user.role in ['ASSISTANT', 'UNDERWRITER', 'SENIOR_UNDERWRITER', 'CUO', 'ADMIN'] %}
+  <div class="page-header-actions">
+    {% if user.role in ['ADMIN', 'CUO'] %}
+    <a class="btn btn-secondary" href="/dashboard">All submissions</a>
+    {% endif %}
+    <a class="btn btn-primary" href="/submissions/new">New submission</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="grid-4" style="margin-bottom:18px;">
+  <a class="kpi-tile {% if filter_mode == 'open' %}active{% endif %}" href="/my-queue?view=open">
+    <div class="kpi-label">Open assigned</div>
+    <div class="kpi-value">{{ open_count }}</div>
+  </a>
+  <a class="kpi-tile {% if filter_mode == 'review' %}active{% endif %}" href="/my-queue?view=review">
+    <div class="kpi-label">Needs review</div>
+    <div class="kpi-value">{{ review_count }}</div>
+  </a>
+  <a class="kpi-tile {% if filter_mode == 'waiting' %}active{% endif %}" href="/my-queue?view=waiting">
+    <div class="kpi-label">Waiting on broker</div>
+    <div class="kpi-value">{{ waiting_count }}</div>
+  </a>
+  <a class="kpi-tile {% if filter_mode == 'closed' %}active{% endif %}" href="/my-queue?view=closed">
+    <div class="kpi-label">Completed</div>
+    <div class="kpi-value">{{ closed_count }}</div>
+  </a>
+</div>
+
+<div class="card card-flush">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">
+        {% if filter_mode == 'review' %}Needs your review
+        {% elif filter_mode == 'waiting' %}Waiting on broker reply
+        {% elif filter_mode == 'closed' %}Completed submissions
+        {% else %}Assigned to you{% endif %}
+      </h2>
+      <p class="card-subtitle">{{ pluralize(rows|length, 'submission') }} shown</p>
+    </div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      <a class="btn btn-sm {% if filter_mode == 'open' %}btn-primary{% else %}btn-secondary{% endif %}" href="/my-queue?view=open">Open</a>
+      <a class="btn btn-sm {% if filter_mode == 'all' %}btn-primary{% else %}btn-secondary{% endif %}" href="/my-queue?view=all">All</a>
+      <a class="btn btn-sm {% if filter_mode == 'waiting' %}btn-primary{% else %}btn-secondary{% endif %}" href="/my-queue?view=waiting">Waiting</a>
+      <a class="btn btn-sm {% if filter_mode == 'closed' %}btn-primary{% else %}btn-secondary{% endif %}" href="/my-queue?view=closed">Completed</a>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Submission</th>
+          <th>Insured</th>
+          <th>Stage</th>
+          <th>Eligibility</th>
+          <th class="th-num">Insured value</th>
+          <th>Received</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        {% set sub = row.sub %}
+        <tr class="clickable-row" onclick="window.location.href='/submissions/{{ sub.id }}'">
+          <td class="nowrap">
+            <a class="mono" href="/submissions/{{ sub.id }}"><strong>{{ sub.reference_code }}</strong></a>
+          </td>
+          <td class="cell-wrap">
+            <strong>{{ row.insured_name or 'Unnamed insured' }}</strong>
+            {% if sub.broker_name %}<div class="muted text-xs">{{ sub.broker_name }}</div>{% endif %}
+          </td>
+          <td class="nowrap"><span class="pill {{ sub.status|status_badge_class }}">{{ sub.status|status_label }}</span></td>
+          <td class="nowrap">
+            {% if row.appetite_result %}
+            <span class="pill {{ row.appetite_result|appetite_badge_class }}">{{ row.appetite_result|appetite_label }}</span>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td class="td-num nowrap">{{ row.tiv_display }}</td>
+          <td class="nowrap"><span data-utc-time="{{ sub.created_at|utc_iso }}">{{ sub.created_at|fmt_datetime(workspace_tz) }}</span></td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6">
+            <div class="empty-state">
+              <p>No submissions are assigned to you in this view.</p>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

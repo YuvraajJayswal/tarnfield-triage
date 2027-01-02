@@ -24,7 +24,7 @@
     <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
     <aside id="sidebar" class="sidebar" aria-label="Main navigation">
       <div class="sidebar-header">
-        <a class="brand-mark" href="{{ '/audit' if user.role == 'COMPLIANCE' else '/dashboard' }}">
+        <a class="brand-mark" href="{{ '/audit' if user.role == 'COMPLIANCE' else ('/dashboard' if user.role in ['ADMIN', 'CUO'] else '/my-queue') }}">
           <span class="brand-emblem" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
               <path d="M12 2.5L20 6v6.2c0 4.6-3.3 8.5-8 9.8-4.7-1.3-8-5.2-8-9.8V6l8-3.5z" stroke="#FFFFFF" stroke-width="1.9" stroke-linejoin="round"/>
@@ -41,6 +41,15 @@
       <nav class="sidebar-nav">
         {% set p = request.url.path %}
         {% if user.role != 'COMPLIANCE' %}
+        <a class="nav-link {% if p == '/my-queue' %}active{% endif %}" href="/my-queue">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><rect x="3" y="4" width="18" height="16" rx="2"/></svg>
+          <span>My queue</span>
+          {% if my_queue_open_count %}
+          <span class="nav-badge" style="background:{% if p == '/my-queue' %}#ffffff{% else %}var(--brand-soft){% endif %}; color:var(--brand);">{{ my_queue_open_count }}</span>
+          {% endif %}
+        </a>
+        {% endif %}
+        {% if user.role in ['ADMIN', 'CUO', 'COMPLIANCE'] %}
         <a class="nav-link {% if p == '/dashboard' %}active{% endif %}" href="/dashboard">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
           <span>Dashboard</span>
@@ -119,7 +128,7 @@
 
         <div class="topbar-right">
           {% if user.role != 'COMPLIANCE' %}
-          <form class="topbar-search" method="get" action="/dashboard">
+          <form class="topbar-search" method="get" action="{{ '/dashboard' if user.role in ['ADMIN', 'CUO'] else '/my-queue' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input type="search" name="q" placeholder="Search submissions…" value="{{ search_q|default('') }}" aria-label="Search submissions" />
           </form>
