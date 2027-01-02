@@ -242,6 +242,17 @@ def _get_my_queue_open_count(user: AppUser | None) -> int:
         return 0
 
 
+_ROLE_SWITCH_OPTIONS: list[dict[str, str]] = [
+    {"role": UserRole.ADMIN.value, "label": "Operations Admin", "email": "dana.whitfield@tarnfield.com"},
+    {"role": UserRole.ASSISTANT.value, "label": "Underwriting Assistant", "email": "maya.patel@tarnfield.com"},
+    {"role": UserRole.UNDERWRITER.value, "label": "Underwriter", "email": "jordan.brooks@tarnfield.com"},
+    {"role": UserRole.SENIOR_UNDERWRITER.value, "label": "Senior Underwriter", "email": "alex.morales@tarnfield.com"},
+    {"role": UserRole.CUO.value, "label": "CUO", "email": "elena.vance@tarnfield.com"},
+    {"role": UserRole.COMPLIANCE.value, "label": "Compliance (Read-only)", "email": "sam.chen@tarnfield.com"},
+]
+_ROLE_SWITCH_MAP: dict[str, str] = {o["role"]: o["email"] for o in _ROLE_SWITCH_OPTIONS}
+
+
 def _base_ctx(request: Request, user: AppUser | None, **extra: Any) -> dict[str, Any]:
     tz = extra.pop("workspace_tz", None) or get_workspace_timezone()
     my_q_cnt = extra.pop("my_queue_open_count", None)
@@ -255,6 +266,10 @@ def _base_ctx(request: Request, user: AppUser | None, **extra: Any) -> dict[str,
         "email_enabled": get_settings().email_enabled,
         "open_file_cap": OPEN_FILE_CAP,
         "asset_ver": _asset_version(),
+        "can_switch_roles": bool(getattr(request.state, "can_switch_roles", False)) if user else False,
+        "is_impersonating": bool(getattr(request.state, "is_impersonating", False)) if user else False,
+        "real_admin_email": getattr(request.state, "real_admin_email", "") if user else "",
+        "role_switch_options": _ROLE_SWITCH_OPTIONS,
         "msg": request.query_params.get("msg"),
         "err": request.query_params.get("err"),
     }
@@ -396,6 +411,77 @@ def auth_logout():
     resp = RedirectResponse(url="/login", status_code=302)
     resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
     resp.delete_cookie(CSRF_COOKIE_NAME, path="/")
+    return resp
+
+
+@app.post("/auth/switch-role", dependencies=[Depends(require_csrf)])
+def auth_switch_role(
+    request: Request,
+    target_role: str = Form(...),
+    _current: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.app_session_secret:
+        raise HTTPException(status_code=503, detail="Role switching requires APP_SESSION_SECRET.")
+
+    real_admin_id = getattr(request.state, "real_admin_id", None)
+    if not real_admin_id:
+        raise HTTPException(status_code=403, detail="Only an authenticated Admin session can switch roles.")
+    try:
+        real_admin = db.get(AppUser, uuid.UUID(str(real_admin_id)))
+    except Exception:
+        real_admin = None
+    if real_admin is None or not real_admin.is_active or real_admin.role != UserRole.ADMIN.value:
+        raise HTTPException(status_code=403, detail="Only an authenticated Admin session can switch roles.")
+
+    clean_role = target_role.strip().upper()
+    if clean_role == UserRole.ADMIN.value:
+        token = create_app_session_token(
+            user_id=str(real_admin.id),
+            neon_sub=real_admin.neon_auth_user_id or str(real_admin.id),
+            email=real_admin.email,
+        )
+        csrf_token = generate_csrf_token(str(real_admin.id))
+        dest = "/dashboard?msg=Returned+to+Operations+Admin+view"
+    else:
+        target_email = _ROLE_SWITCH_MAP.get(clean_role)
+        if not target_email:
+            raise HTTPException(status_code=400, detail="Unsupported role.")
+        target_user = db.execute(select(AppUser).where(AppUser.email == target_email)).scalar_one_or_none()
+        if target_user is None or not target_user.is_active:
+            raise HTTPException(status_code=404, detail="Target role account not found or inactive.")
+        token = create_app_session_token(
+            user_id=str(target_user.id),
+            neon_sub=target_user.neon_auth_user_id or str(target_user.id),
+            email=target_user.email,
+            real_admin_id=str(real_admin.id),
+            real_admin_email=real_admin.email,
+            real_admin_sub=real_admin.neon_auth_user_id or str(real_admin.id),
+        )
+        csrf_token = generate_csrf_token(str(target_user.id))
+        role_lbl = next((o["label"] for o in _ROLE_SWITCH_OPTIONS if o["role"] == clean_role), clean_role)
+        dest = f"{_default_landing(target_user.role)}?msg={quote_plus(f'Viewing as {target_user.full_name} ({role_lbl})')}"
+
+    resp = RedirectResponse(url=dest, status_code=303)
+    resp.set_cookie(
+        SESSION_COOKIE_NAME,
+        token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/",
+    )
+    resp.set_cookie(
+        CSRF_COOKIE_NAME,
+        csrf_token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=False,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/",
+    )
     return resp
 
 

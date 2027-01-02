@@ -68,13 +68,21 @@ def _auth_origin() -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def create_app_session_token(*, user_id: str, neon_sub: str, email: str) -> str:
+def create_app_session_token(
+    *,
+    user_id: str,
+    neon_sub: str,
+    email: str,
+    real_admin_id: str | None = None,
+    real_admin_email: str | None = None,
+    real_admin_sub: str | None = None,
+) -> str:
     """Create a 60-minute signed app session JWT after Neon Auth verifies credentials."""
     secret = get_settings().app_session_secret
     if not secret:
         raise RuntimeError("APP_SESSION_SECRET must be set to issue session tokens.")
     now_ts = int(time.time())
-    payload = {
+    payload: dict[str, Any] = {
         "iss": APP_SESSION_ISSUER,
         "sub": neon_sub or user_id,
         "uid": user_id,
@@ -82,6 +90,10 @@ def create_app_session_token(*, user_id: str, neon_sub: str, email: str) -> str:
         "iat": now_ts,
         "exp": now_ts + SESSION_TTL_SECONDS,
     }
+    if real_admin_id:
+        payload["real_admin_id"] = real_admin_id
+        payload["real_admin_email"] = (real_admin_email or "").lower()
+        payload["real_admin_sub"] = real_admin_sub or real_admin_id
     return jwt.encode(payload, secret, algorithm="HS256")
 
 
@@ -220,6 +232,26 @@ def get_current_user(
             db.commit()
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not provisioned or inactive.")
+
+    claim_admin_id = claims.get("real_admin_id")
+    if claim_admin_id:
+        request.state.real_admin_id = str(claim_admin_id)
+        request.state.real_admin_email = str(claims.get("real_admin_email") or "")
+        request.state.real_admin_sub = str(claims.get("real_admin_sub") or claim_admin_id)
+        request.state.is_impersonating = str(claim_admin_id) != str(user.id)
+        request.state.can_switch_roles = True
+    elif user.role == UserRole.ADMIN.value:
+        request.state.real_admin_id = str(user.id)
+        request.state.real_admin_email = user.email
+        request.state.real_admin_sub = user.neon_auth_user_id or str(user.id)
+        request.state.is_impersonating = False
+        request.state.can_switch_roles = True
+    else:
+        request.state.real_admin_id = None
+        request.state.real_admin_email = ""
+        request.state.real_admin_sub = ""
+        request.state.is_impersonating = False
+        request.state.can_switch_roles = False
     return user
 
 
