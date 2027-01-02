@@ -1,11 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Intake inbox — Tarnfield Underwriting{% endblock %}
+{% block title %}Intake inbox — Tarnfield Commercial Insurance{% endblock %}
 {% block page_heading %}Intake inbox{% endblock %}
 {% block content %}
 <div class="page-header">
   <div>
     <h1>Intake inbox</h1>
-    <p>Notifications are stored in the app. Nothing is sent to email. Last checked: <span data-utc-time="{{ last_checked_iso }}">{{ last_checked_display }}</span></p>
+    <p>
+      {% if imap_ready %}Gmail shared inbox connected{% else %}Connect Gmail IMAP to sync live mail{% endif %}
+      &middot; {% if smtp_ready %}Broker emails send via SMTP{% else %}Broker emails logged only{% endif %}
+      &middot; Last checked: <span data-utc-time="{{ last_checked_iso }}">{{ last_checked_display }}</span>
+    </p>
   </div>
   {% if user.role == 'ADMIN' %}
   <div class="page-header-actions">
@@ -84,7 +88,7 @@
   <div class="card-header">
     <div>
       <h2 class="card-title">Incoming messages</h2>
-      <p class="card-subtitle">{{ pluralize(inbox_rows|length, 'message') }} in mailbox &middot; Saved messages: {{ outbox_count }}</p>
+      <p class="card-subtitle">{{ pluralize(inbox_rows|length, 'message') }} &middot; {{ inbox_sub_count }} submission &middot; {{ inbox_irr_count }} irrelevant &middot; Saved notifications: {{ outbox_count }}</p>
     </div>
     {% if user.role == 'ADMIN' %}
     <form method="post" action="/api/admin/sla-check" style="margin:0;">
@@ -99,6 +103,7 @@
           <th>Received</th>
           <th>Sender</th>
           <th>Subject</th>
+          <th>Tag</th>
           <th>Attachments</th>
           <th>Status</th>
           <th>Submission</th>
@@ -114,6 +119,7 @@
             {% if m.sender_name %}<div class="muted text-xs">{{ m.sender_email }}</div>{% endif %}
           </td>
           <td>{{ m.subject|humanize_text }}</td>
+          <td class="nowrap"><span class="pill {{ row.tag_class }}">{{ row.tag_label }}</span></td>
           <td class="nowrap">{{ row.att_count }}</td>
           <td><span class="pill {{ row.status_class }}">{{ row.status_label }}</span></td>
           <td class="nowrap">
@@ -126,7 +132,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="6">
+          <td colspan="7">
             <div class="empty-state">
               <p>No emails are in the intake mailbox yet.</p>
             </div>
@@ -239,6 +245,22 @@
         <div class="kv-label">Received</div>
         <div class="kv-val"><span data-utc-time="{{ m.received_at|utc_iso }}">{{ m.received_at|fmt_datetime }}</span></div>
       </div>
+    </div>
+    <div style="margin-bottom:14px;">
+      <div class="kv-label" style="margin-bottom:4px;">Classification tag</div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span class="pill {{ row.tag_class }}">{{ row.tag_label }}</span>
+        {% if m.tag_source %}<span class="muted text-xs">{{ 'AI' if m.tag_source == 'AI' else m.tag_source|capitalize }}</span>{% endif %}
+        {% if user.role in ['ADMIN', 'CUO'] %}
+        <form method="post" action="/api/inbox/{{ m.id }}/tag" style="margin:0; display:inline;">
+          <input type="hidden" name="tag" value="{{ 'IRRELEVANT' if m.tag == 'SUBMISSION' else 'SUBMISSION' }}" />
+          <button type="submit" class="btn-secondary btn-sm">
+            {{ 'Mark as Irrelevant' if m.tag == 'SUBMISSION' else 'Mark as Submission' }}
+          </button>
+        </form>
+        {% endif %}
+      </div>
+      {% if m.tag_reason %}<div class="muted text-xs" style="margin-top:4px;">{{ m.tag_reason }}</div>{% endif %}
     </div>
     <div style="margin-bottom:14px;">
       <div class="kv-label">Subject</div>

@@ -108,6 +108,11 @@ class Agent3CompletenessOutput(BaseModel):
     draft_body: str
 
 
+class EmailClassificationOutput(BaseModel):
+    tag: Literal["SUBMISSION", "IRRELEVANT"]
+    reason: str = Field(max_length=240)
+
+
 def _flatten_node(node: Any, defs: dict[str, Any]) -> dict[str, Any]:
     """Recursively inline `$ref`, strip `$defs`, and convert `anyOf` nullables to `nullable: true`."""
     if not isinstance(node, dict):

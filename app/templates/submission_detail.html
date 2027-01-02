@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ sub.reference_code }}{% if ext and ext.insured_name %} — {{ ext.insured_name }}{% endif %} — Tarnfield Underwriting{% endblock %}
+{% block title %}{{ sub.reference_code }}{% if ext and ext.insured_name %} — {{ ext.insured_name }}{% endif %} — Tarnfield Commercial Insurance{% endblock %}
 {% block page_heading %}{{ sub.reference_code }}{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -354,7 +354,9 @@
   <div class="card-header">
     <div>
       <h2 class="card-title">Broker follow-up</h2>
-      <p class="card-subtitle">Logged only, not sent to broker. Starts the 10-working-day follow-up window.</p>
+      <p class="card-subtitle">
+        {% if smtp_ready %}Ready to send via SMTP. Sending starts the 10-working-day follow-up window (reminder on day 5).{% else %}Logged only until SMTP sending is enabled. Starts the 10-working-day follow-up window (reminder on day 5).{% endif %}
+      </p>
     </div>
     {% if comp.blocks_quote %}
     <span class="pill pill-red">Missing required info</span>
@@ -379,7 +381,9 @@
     <input type="hidden" name="expected_version" value="{{ sub.version }}" />
     <label>Subject <input type="text" name="subject" required value="{{ comp.draft_subject }}" /></label>
     <label>Message <textarea name="body" rows="5" required>{{ comp.draft_body }}</textarea></label>
-    <button class="btn-secondary" type="submit">Log broker follow-up</button>
+    <button class="{% if smtp_ready %}btn-primary{% else %}btn-secondary{% endif %}" type="submit">
+      {{ 'Send email to broker' if smtp_ready else 'Log broker follow-up' }}
+    </button>
   </form>
   {% endif %}
 
@@ -393,6 +397,34 @@
     <button type="submit">Save reply and re-read</button>
   </form>
   {% endif %}
+</div>
+{% endif %}
+
+{% if sub.status in ['EXTRACTION_REVIEW', 'APPETITE_REVIEW', 'READY_FOR_DECISION', 'WAITING_ON_BROKER'] and user.role in ['ASSISTANT', 'SENIOR_UNDERWRITER', 'CUO', 'ADMIN'] %}
+<div class="card">
+  <div class="card-header" style="margin-bottom:10px;">
+    <div>
+      <h2 class="card-title">Pass to underwriter</h2>
+      <p class="card-subtitle">Once your review is done, hand this submission to an Underwriter, Senior Underwriter, or Chief Underwriting Officer.</p>
+    </div>
+  </div>
+  <form method="post" action="/api/submissions/{{ sub.id }}/handoff">
+    <input type="hidden" name="expected_version" value="{{ sub.version }}" />
+    <div class="grid-form">
+      <label>Assign to
+        <select name="target_user_id">
+          <option value="">Auto-assign based on workload &amp; tier</option>
+          {% for uw in uw_users %}
+          <option value="{{ uw.id }}" {% if sub.proposed_assignee_id == uw.id %}selected{% endif %}>{{ uw.full_name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Handoff note (optional)
+        <input type="text" name="notes" placeholder="Summary for the underwriter…" />
+      </label>
+    </div>
+    <button type="submit" {% if open_discs and sub.status == 'EXTRACTION_REVIEW' %}disabled{% endif %}>Pass to underwriter</button>
+  </form>
 </div>
 {% endif %}
 

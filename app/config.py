@@ -55,6 +55,24 @@ class Settings:
     max_submission_bytes: int = 25 * 1024 * 1024
     max_files_per_submission: int = 10
     cookie_secure: bool = False
+    imap_host: str = ""
+    imap_port: int = 993
+    imap_username: str = ""
+    imap_password: str = ""
+    imap_folder: str = "INBOX"
+    smtp_host: str = ""
+    smtp_port: int = 465
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+
+    @property
+    def imap_configured(self) -> bool:
+        return bool(self.imap_host and self.imap_username and self.imap_password)
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host and self.smtp_username and self.smtp_password)
 
     @property
     def sqlalchemy_database_url(self) -> str:
@@ -77,13 +95,17 @@ def get_settings() -> Settings:
         os.getenv("COOKIE_SECURE"),
         default=app_base_url.startswith("https://"),
     )
+    imap_username = os.getenv("IMAP_USERNAME", "").strip()
+    imap_password = os.getenv("IMAP_PASSWORD", "").strip()
+    smtp_username = os.getenv("SMTP_USERNAME", "").strip() or imap_username
+    smtp_password = os.getenv("SMTP_PASSWORD", "").strip() or imap_password
     return Settings(
         database_url=os.getenv("DATABASE_URL", ""),
         database_url_unpooled=os.getenv("DATABASE_URL_UNPOOLED", ""),
         gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         daily_llm_call_limit=int(os.getenv("DAILY_LLM_CALL_LIMIT", "500")),
-        # Real SMTP sending is off in v1 (CORRECTIONS.md #1); outbox only.
+        # Real SMTP sending is enabled when EMAIL_ENABLED=true and SMTP credentials are configured.
         email_enabled=_parse_bool(os.getenv("EMAIL_ENABLED"), default=False),
         neon_auth_base_url=os.getenv("NEON_AUTH_BASE_URL", "").rstrip("/"),
         neon_auth_jwks_url=os.getenv("NEON_AUTH_JWKS_URL", ""),
@@ -92,4 +114,14 @@ def get_settings() -> Settings:
         app_base_url=app_base_url,
         open_file_cap=8,
         cookie_secure=cookie_secure,
+        imap_host=os.getenv("IMAP_HOST", "imap.gmail.com" if imap_username else "").strip(),
+        imap_port=int(os.getenv("IMAP_PORT", "993")),
+        imap_username=imap_username,
+        imap_password=imap_password,
+        imap_folder=os.getenv("IMAP_FOLDER", "INBOX").strip() or "INBOX",
+        smtp_host=os.getenv("SMTP_HOST", "smtp.gmail.com" if smtp_username else "").strip(),
+        smtp_port=int(os.getenv("SMTP_PORT", "465")),
+        smtp_username=smtp_username,
+        smtp_password=smtp_password,
+        smtp_from_email=os.getenv("SMTP_FROM_EMAIL", "").strip() or smtp_username,
     )

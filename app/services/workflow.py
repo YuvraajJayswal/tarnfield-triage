@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, load_only
 from app.domain.constants import (
     OPEN_FILE_CAP,
     OPEN_STATUSES,
+    TERMINAL_STATUSES,
     DecisionType,
     GateName,
     NotificationKind,
@@ -58,15 +59,18 @@ from app.models import (
     SubmissionFile,
     SubmissionLocation,
 )
+from app.config import get_settings
 from app.services.agents import (
     APPETITE_AGENT_VERSION,
     COMPLETENESS_AGENT_VERSION,
     EXTRACTION_AGENT_VERSION,
     QuotaExceededError,
+    classify_inbox_email,
     run_appetite_rationale,
     run_completeness_agent,
     run_extraction_agent,
 )
+from app.services.email_service import fetch_shared_inbox, send_broker_smtp_email
 from app.services.notifications import send_email
 from app.services.preprocessing import (
     compute_sha256,
@@ -309,6 +313,43 @@ def load_pool_candidates(db: Session) -> list[PoolCandidate]:
         )
         for u in users
     ]
+
+
+def pick_next_assistant(
+    db: Session,
+    batch_counts: dict[str, int] | None = None,
+) -> AppUser | None:
+    """Pick the least-loaded, least-recently-assigned active Underwriting Assistant."""
+    open_status_values = [s.value for s in OPEN_STATUSES]
+    counts_rows = db.execute(
+        select(Submission.assigned_to_user_id, func.count(Submission.id))
+        .where(
+            Submission.assigned_to_user_id.is_not(None),
+            Submission.status.in_(open_status_values),
+        )
+        .group_by(Submission.assigned_to_user_id)
+    ).all()
+    open_counts = {str(uid): int(cnt) for uid, cnt in counts_rows if uid is not None}
+    extra = batch_counts or {}
+
+    assistants = db.execute(
+        select(AppUser).where(
+            AppUser.role == UserRole.ASSISTANT.value,
+            AppUser.is_active.is_(True),
+        )
+    ).scalars().all()
+    if not assistants:
+        return None
+
+    def _sort_key(u: AppUser) -> tuple[int, int, float, str]:
+        uid = str(u.id)
+        load = open_counts.get(uid, 0) + extra.get(uid, 0)
+        ts_flag = 0 if u.last_assigned_at is None else 1
+        ts_val = 0.0 if u.last_assigned_at is None else u.last_assigned_at.timestamp()
+        return (load, ts_flag, ts_val, uid)
+
+    assistants.sort(key=_sort_key)
+    return assistants[0]
 
 
 def _persist_extraction_and_downstream(
@@ -894,31 +935,141 @@ def gate_g3_send_broker_request(
     actor: AppUser,
     subject: str,
     body: str,
-) -> Submission:
-    """Gate G3 (Simulated): logs broker request, never sends externally."""
+) -> tuple[Submission, str, str | None]:
+    """Send broker follow-up via SMTP when enabled, or log simulated when SMTP is off.
+
+    Returns (submission, direction, error_message).
+    """
     _bump_submission_version(db, sub, expected_version)
+    sent, direction, smtp_error = send_broker_smtp_email(
+        to_email=sub.broker_email or "",
+        subject=subject[:300],
+        body=body,
+        in_reply_to=sub.email_message_id,
+    )
     db.add(
         BrokerCommunication(
             submission_id=sub.id,
-            direction="OUTBOUND_SIMULATED",
+            direction=direction,
             recipient_email=sub.broker_email,
             subject=subject[:300],
             body=body,
             sent_by_user_id=actor.id,
         )
     )
+    if direction == "OUTBOUND_FAILED":
+        db.commit()
+        return sub, direction, smtp_error
+
     sub.broker_request_sent_at = datetime.now(timezone.utc)
+    note = (
+        "Broker follow-up email sent via SMTP."
+        if sent
+        else "Broker follow-up logged in app (SMTP not enabled)."
+    )
     db.add(
         GateApproval(
             submission_id=sub.id,
             gate_name=GateName.G3_BROKER_REQUEST.value,
             approved_by_user_id=actor.id,
-            notes="Simulated broker follow-up logged (never emailed externally).",
+            notes=note,
         )
     )
     transition_submission(db, sub, SubmissionStatus.WAITING_ON_BROKER.value, actor.id)
     db.commit()
-    return sub
+    return sub, direction, None
+
+
+def handoff_to_underwriter(
+    db: Session,
+    sub: Submission,
+    expected_version: int,
+    actor: AppUser,
+    *,
+    target_user_id: uuid.UUID | None = None,
+    notes: str | None = None,
+) -> AppUser:
+    """Pass a reviewed submission from an Assistant (or Admin/CUO) to an Underwriter / Senior UW / CUO."""
+    if sub.status in {s.value for s in TERMINAL_STATUSES}:
+        raise DomainRuleError("Closed submissions cannot be handed off.")
+
+    ext = get_current_extraction(db, sub.id)
+    if ext is not None and sub.status == SubmissionStatus.EXTRACTION_REVIEW.value:
+        ok, msg = can_leave_extraction_review(ext.discrepancies_json)
+        if not ok:
+            raise DomainRuleError(msg or "Resolve open discrepancies before passing to an underwriter.")
+
+    required_tier = sub.required_authority_level or UserRole.UNDERWRITER.value
+    if target_user_id is not None:
+        assignee = db.get(AppUser, target_user_id)
+        if assignee is None or not assignee.is_active:
+            raise DomainRuleError("Selected underwriter is not active.")
+        if assignee.role not in {
+            UserRole.UNDERWRITER.value,
+            UserRole.SENIOR_UNDERWRITER.value,
+            UserRole.CUO.value,
+        }:
+            raise DomainRuleError("Submissions must be passed to an Underwriter, Senior Underwriter, or CUO.")
+        check_override_authority(assignee.role, required_tier)
+    else:
+        candidates = load_pool_candidates(db)
+        proposed_id, _saturated, _manual = propose_assignee(
+            candidates,
+            required_tier,
+            open_file_cap=OPEN_FILE_CAP,
+        )
+        if proposed_id is None:
+            raise DomainRuleError("No eligible Underwriter is available. Please select one manually.")
+        assignee = db.get(AppUser, uuid.UUID(proposed_id))
+        if assignee is None:
+            raise DomainRuleError("Could not load selected underwriter.")
+
+    _bump_submission_version(db, sub, expected_version)
+    prev_id = sub.assigned_to_user_id
+    sub.assigned_to_user_id = assignee.id
+    sub.proposed_assignee_id = assignee.id
+    assignee.last_assigned_at = datetime.now(timezone.utc)
+
+    # Advance from EXTRACTION_REVIEW to APPETITE_REVIEW if still waiting on intake review.
+    if sub.status == SubmissionStatus.EXTRACTION_REVIEW.value:
+        db.add(
+            GateApproval(
+                submission_id=sub.id,
+                gate_name=GateName.G1_EXTRACTION.value,
+                approved_by_user_id=actor.id,
+                notes=notes or f"Reviewed and passed to {assignee.full_name}.",
+            )
+        )
+        transition_submission(db, sub, SubmissionStatus.APPETITE_REVIEW.value, actor.id)
+
+    db.add(
+        AuditEvent(
+            submission_id=sub.id,
+            event_type="ASSISTANT_HANDOFF",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={
+                "from_user_id": str(prev_id) if prev_id else None,
+                "to_user_id": str(assignee.id),
+                "to_role": assignee.role,
+                "required_authority_level": required_tier,
+                "notes": (notes or "").strip(),
+            },
+        )
+    )
+    send_email(
+        db,
+        recipient=assignee,
+        kind=NotificationKind.FILE_ASSIGNED,
+        context={
+            "submission_id": str(sub.id),
+            "reference_code": sub.reference_code,
+            "insured_name": ext.insured_name if ext else None,
+        },
+        commit=False,
+    )
+    db.commit()
+    return assignee
 
 
 def record_broker_response(
@@ -1336,8 +1487,11 @@ def run_batch_from_inbox(
     trigger_source: str,
     triggered_by: AppUser | None = None,
     throttle_seconds: float = 0.5,
+    fetch_imap: bool = False,
+    auto_assign_assistants: bool = False,
+    use_llm_classify: bool = True,
 ) -> BatchRun:
-    """Idempotent batch processor reading seeded Postgres inbox + running SLA check."""
+    """Idempotent batch processor: optional IMAP sync, AI tagging, extraction, Assistant routing, and SLA check."""
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
     active = db.execute(
         select(BatchRun.id).where(BatchRun.status == "RUNNING", BatchRun.started_at >= cutoff)
@@ -1354,14 +1508,57 @@ def run_batch_from_inbox(
     db.commit()
 
     batch_proposed_counts: dict[str, int] = {}
-    messages = db.execute(select(InboxMessage).order_by(InboxMessage.received_at.asc())).scalars().all()
+    assistant_batch_counts: dict[str, int] = {}
+    assistant_digests: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
+    assistants_by_id: dict[uuid.UUID, AppUser] = {}
+    imap_warning: str | None = None
+
     try:
+        if fetch_imap and get_settings().imap_configured:
+            try:
+                fetch_shared_inbox(db)
+            except Exception as exc:
+                imap_warning = f"Mail sync issue: {str(exc)[:220]}"
+
+        messages = db.execute(select(InboxMessage).order_by(InboxMessage.received_at.asc())).scalars().all()
         for msg in messages:
             batch.emails_scanned += 1
             attachments = db.execute(
                 select(InboxAttachment).where(InboxAttachment.inbox_message_id == msg.id)
             ).scalars().all()
-            if not attachments:
+
+            # Classify any email that hasn't been tagged yet (AI or deterministic fallback).
+            if msg.tag == "UNCLASSIFIED":
+                att_names = [a.filename for a in attachments]
+                tag, reason, source = classify_inbox_email(
+                    db,
+                    sender_email=msg.sender_email,
+                    subject=msg.subject,
+                    body_text=msg.body_text,
+                    attachment_names=att_names,
+                    use_llm=use_llm_classify,
+                )
+                msg.tag = tag
+                msg.tag_reason = reason
+                msg.tag_source = source
+                msg.tagged_at = datetime.now(timezone.utc)
+                db.commit()
+
+            # Skip non-submission emails tagged IRRELEVANT.
+            if msg.tag == "IRRELEVANT":
+                db.add(
+                    BatchRunItem(
+                        batch_run_id=batch.id,
+                        email_message_id=msg.email_message_id,
+                        sender_email=msg.sender_email,
+                        subject=msg.subject,
+                        outcome="SKIPPED_IRRELEVANT",
+                        error_detail=msg.tag_reason,
+                    )
+                )
+                continue
+
+            if not attachments and len((msg.body_text or "").strip()) < 40:
                 db.add(
                     BatchRunItem(
                         batch_run_id=batch.id,
@@ -1430,8 +1627,39 @@ def run_batch_from_inbox(
                     db,
                     sub,
                     actor_id=triggered_by.id if triggered_by else None,
+                    use_llm_for_draft=True,
                     batch_proposed_counts=batch_proposed_counts,
                 )
+
+                # Assign parsed submission straight to an Underwriting Assistant for review.
+                if auto_assign_assistants and sub.status == SubmissionStatus.ASSIGNMENT_PENDING.value:
+                    assistant = pick_next_assistant(db, batch_counts=assistant_batch_counts)
+                    if assistant is not None:
+                        sub.assigned_to_user_id = assistant.id
+                        assistant.last_assigned_at = datetime.now(timezone.utc)
+                        assistant_batch_counts[str(assistant.id)] = assistant_batch_counts.get(str(assistant.id), 0) + 1
+                        assistants_by_id[assistant.id] = assistant
+                        transition_submission(
+                            db,
+                            sub,
+                            SubmissionStatus.EXTRACTION_REVIEW.value,
+                            triggered_by.id if triggered_by else None,
+                        )
+                        ext = get_current_extraction(db, sub.id)
+                        app_eval = get_current_appetite(db, sub.id)
+                        assistant_digests[assistant.id].append(
+                            {
+                                "submission_id": str(sub.id),
+                                "reference_code": sub.reference_code,
+                                "insured_name": ext.insured_name if ext else None,
+                                "tiv": f"${float(ext.total_insured_value_usd):,.0f}"
+                                if ext and ext.total_insured_value_usd is not None
+                                else "N/A",
+                                "appetite_result": app_eval.result if app_eval else "PENDING",
+                                "missing_count": len(ext.missing_fields_json or []) if ext else 0,
+                            }
+                        )
+
                 msg.ingested_submission_id = sub.id
                 batch.submissions_created += 1
                 db.add(
@@ -1463,12 +1691,39 @@ def run_batch_from_inbox(
                 )
                 db.commit()
 
+        # Send ONE digest notification per Assistant receiving submissions in this batch.
+        if assistant_digests:
+            batch_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            summary: dict[str, int] = {}
+            for a_id, items in assistant_digests.items():
+                recipient = assistants_by_id[a_id]
+                send_email(
+                    db,
+                    recipient=recipient,
+                    kind=NotificationKind.BATCH_DIGEST,
+                    context={
+                        "count": len(items),
+                        "batch_date": batch_date,
+                        "recipient_name": recipient.full_name,
+                        "items": items,
+                    },
+                    batch_run_id=batch.id,
+                    commit=False,
+                )
+                summary[recipient.email] = len(items)
+            batch.notification_summary_json = summary
+
         sla_stats = run_sla_check(db, actor=triggered_by)
         batch.broker_reminders_logged = sla_stats["reminders_logged"]
         batch.broker_auto_closed = sla_stats["auto_closed"]
-        batch.status = (
-            "PENDING_ASSIGNMENT_APPROVAL" if batch.submissions_created > 0 else "COMPLETED_EMPTY"
-        )
+        if imap_warning:
+            batch.error_message = imap_warning
+        if auto_assign_assistants:
+            batch.status = "COMPLETED" if batch.submissions_created > 0 else "COMPLETED_EMPTY"
+        else:
+            batch.status = (
+                "PENDING_ASSIGNMENT_APPROVAL" if batch.submissions_created > 0 else "COMPLETED_EMPTY"
+            )
         batch.finished_at = datetime.now(timezone.utc)
         db.commit()
     except Exception as exc:

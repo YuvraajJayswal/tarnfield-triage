@@ -57,12 +57,12 @@ See [`.env.example`](.env.example):
 
 ## Demo Roles & Authentication
 Primary auth is **Neon Auth** (REST + JWKS EdDSA verification, 15-min cache). Seeded fictional accounts in `app_users`:
-- `maya.assistant@tarnfield.example` (`ASSISTANT`)
-- `jordan.uw@tarnfield.example` (`UNDERWRITER`, round-robin pool)
-- `priya.uw@tarnfield.example` (`UNDERWRITER`, round-robin pool)
-- `alex.senior@tarnfield.example` (`SENIOR_UNDERWRITER`, round-robin pool)
-- `elena.cuo@tarnfield.example` (`CUO`, round-robin pool)
-- `sam.compliance@tarnfield.example` (`COMPLIANCE`, read-only)
-- `dana.admin@tarnfield.example` (`ADMIN`)
+- `maya.patel@tarnfield.com` (`ASSISTANT`)
+- `jordan.brooks@tarnfield.com` (`UNDERWRITER`, round-robin pool)
+- `priya.nair@tarnfield.com` (`UNDERWRITER`, round-robin pool)
+- `alex.morales@tarnfield.com` (`SENIOR_UNDERWRITER`, round-robin pool)
+- `elena.vance@tarnfield.com` (`CUO`, round-robin pool)
+- `sam.chen@tarnfield.com` (`COMPLIANCE`, read-only)
+- `dana.whitfield@tarnfield.com` (`ADMIN`)
 
 Passwords are managed in Neon Auth (never committed to Git).
