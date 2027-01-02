@@ -571,6 +571,8 @@ def format_event_summary(event_type: str, details: dict[str, Any] | None, users_
         return str(d.get("summary") or "Added a new team member.")
     if event_type == "GUIDE_ACTIVATED":
         return f"Activated appetite guide version {d.get('version') or ''}."
+    if event_type in {"BROKER_FOLLOWUP_SENT", "USER_EMAIL_CONNECTED", "USER_EMAIL_DISCONNECTED", "EMAIL_INTEGRATION_UPDATED", "SETTINGS_UPDATED"}:
+        return str(d.get("summary") or event_type_label(event_type))
     return event_type_label(event_type)
 
 

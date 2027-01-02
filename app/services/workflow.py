@@ -935,16 +935,25 @@ def gate_g3_send_broker_request(
     actor: AppUser,
     subject: str,
     body: str,
+    *,
+    cc_email: str | None = None,
+    sender_email: str | None = None,
+    sender_provider: str | None = None,
 ) -> tuple[Submission, str, str | None]:
-    """Send broker follow-up via SMTP when enabled, or log simulated when SMTP is off.
+    """Send broker follow-up via SMTP when enabled, or log for manual/mail-app sending.
 
+    Always passes the shared inbox as CC when configured so broker replies stay tracked.
     Returns (submission, direction, error_message).
     """
     _bump_submission_version(db, sub, expected_version)
+    cc_clean = (cc_email or "").strip() or None
+    from_clean = (sender_email or actor.email or "").strip() or None
     sent, direction, smtp_error = send_broker_smtp_email(
         to_email=sub.broker_email or "",
         subject=subject[:300],
         body=body,
+        cc_email=cc_clean,
+        reply_to_email=from_clean,
         in_reply_to=sub.email_message_id,
     )
     db.add(
@@ -962,10 +971,11 @@ def gate_g3_send_broker_request(
         return sub, direction, smtp_error
 
     sub.broker_request_sent_at = datetime.now(timezone.utc)
+    cc_suffix = f" (CC: {cc_clean})" if cc_clean else ""
     note = (
-        "Broker follow-up email sent via SMTP."
+        f"Broker follow-up email sent from {from_clean or 'system'}{cc_suffix}."
         if sent
-        else "Broker follow-up logged in app (SMTP not enabled)."
+        else f"Broker follow-up marked sent from {from_clean or actor.email}{cc_suffix}."
     )
     db.add(
         GateApproval(
@@ -973,6 +983,22 @@ def gate_g3_send_broker_request(
             gate_name=GateName.G3_BROKER_REQUEST.value,
             approved_by_user_id=actor.id,
             notes=note,
+        )
+    )
+    db.add(
+        AuditEvent(
+            submission_id=sub.id,
+            event_type="BROKER_FOLLOWUP_SENT",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={
+                "summary": note,
+                "from_email": from_clean,
+                "to_email": sub.broker_email,
+                "cc_email": cc_clean,
+                "provider": sender_provider,
+                "mode": "SMTP_SENT" if sent else "USER_EMAIL_LOGGED",
+            },
         )
     )
     transition_submission(db, sub, SubmissionStatus.WAITING_ON_BROKER.value, actor.id)
@@ -998,6 +1024,12 @@ def handoff_to_underwriter(
         ok, msg = can_leave_extraction_review(ext.discrepancies_json)
         if not ok:
             raise DomainRuleError(msg or "Resolve open discrepancies before passing to an underwriter.")
+
+    comp = get_current_completeness(db, sub.id)
+    if actor.role == UserRole.ASSISTANT.value and comp is not None and comp.blocks_quote:
+        raise DomainRuleError(
+            "Complete all required details (or wait for the broker's reply) before passing this submission to an underwriter."
+        )
 
     required_tier = sub.required_authority_level or UserRole.UNDERWRITER.value
     if target_user_id is not None:

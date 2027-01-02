@@ -915,6 +915,8 @@ def submission_detail_page(
             business_classes=[c.value for c in CanonicalBusinessClass],
             decline_codes=[c.value for c in DeclineReasonCode],
             smtp_ready=bool(get_settings().email_enabled and get_settings().smtp_configured),
+            shared_inbox_email=get_shared_inbox_email(db),
+            my_email_conn=get_user_email_connection(db, user.id),
             msg=request.query_params.get("msg"),
             err=request.query_params.get("err"),
         ),
@@ -1163,17 +1165,36 @@ def api_gate_g3(
     if sub is None:
         raise HTTPException(status_code=404, detail="Submission not found.")
     try:
-        _sub, direction, smtp_err = gate_g3_send_broker_request(db, sub, expected_version, user, subject, body)
+        shared_cc = get_shared_inbox_email(db)
+        user_conn = get_user_email_connection(db, user.id)
+        _sub, direction, smtp_err = gate_g3_send_broker_request(
+            db,
+            sub,
+            expected_version,
+            user,
+            subject,
+            body,
+            cc_email=shared_cc or None,
+            sender_email=(user_conn["email"] if user_conn else user.email),
+            sender_provider=(user_conn["provider"] if user_conn else None),
+        )
     except (ConflictError, DomainRuleError, ValueError) as exc:
         raise _handle_rule_err(exc) from exc
+    cc_note = f" (CC: {shared_cc})" if shared_cc else ""
     if direction == "OUTBOUND_SENT":
-        return RedirectResponse(url=f"/submissions/{sub_id}?msg=Follow-up+email+sent+to+broker", status_code=303)
-    if direction == "OUTBOUND_FAILED":
         return RedirectResponse(
-            url=f"/submissions/{sub_id}?err={quote_plus('Could not send email: ' + (smtp_err or 'SMTP error'))}",
+            url=f"/submissions/{sub_id}?msg={quote_plus('Follow-up email sent to broker' + cc_note)}",
             status_code=303,
         )
-    return RedirectResponse(url=f"/submissions/{sub_id}?msg=Follow-up+logged+(SMTP+not+enabled)", status_code=303)
+    if direction == "OUTBOUND_FAILED":
+        return RedirectResponse(
+            url=f"/submissions/{sub_id}?err={quote_plus('Could not send email: ' + (smtp_err or 'mail server error'))}",
+            status_code=303,
+        )
+    return RedirectResponse(
+        url=f"/submissions/{sub_id}?msg={quote_plus('Follow-up marked sent and 10-day window started' + cc_note)}",
+        status_code=303,
+    )
 
 
 @app.post("/api/submissions/{sub_id}/handoff", dependencies=[Depends(require_csrf)])
@@ -1851,6 +1872,36 @@ def api_inbox_attachment_download(
     )
 
 
+def get_shared_inbox_email(db: Session) -> str:
+    """Return the configured shared inbox email used for intake sync and auto-CC."""
+    row = db.get(AppSetting, "email_inbox_address")
+    if row and row.value and "@" in row.value.strip():
+        return row.value.strip().lower()
+    fallback = (get_settings().imap_username or "").strip().lower()
+    return fallback if "@" in fallback else ""
+
+
+def get_user_email_connection(db: Session, user_id: uuid.UUID) -> dict[str, str] | None:
+    """Return the user's connected Google/Outlook email metadata (never stores passwords)."""
+    row = db.get(AppSetting, f"user_email_conn:{user_id}")
+    if not row or not row.value:
+        return None
+    try:
+        data = json.loads(row.value)
+    except Exception:
+        return None
+    provider = str(data.get("provider") or "").strip().lower()
+    email_addr = str(data.get("email") or "").strip().lower()
+    if provider not in {"google", "outlook"} or "@" not in email_addr:
+        return None
+    return {
+        "provider": provider,
+        "provider_label": "Google" if provider == "google" else "Outlook",
+        "email": email_addr,
+        "connected_at": str(data.get("connected_at") or ""),
+    }
+
+
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(
     request: Request,
@@ -1863,6 +1914,8 @@ def settings_page(
         "workspace_tz": workspace_tz,
         "timezone_options": TIMEZONE_OPTIONS,
         "tz_preview": tz_preview,
+        "my_email_conn": get_user_email_connection(db, user.id),
+        "shared_inbox_email": get_shared_inbox_email(db),
     }
     if user.role == UserRole.ADMIN.value:
         users = db.execute(select(AppUser).order_by(AppUser.role, AppUser.full_name)).scalars().all()
@@ -1907,6 +1960,12 @@ def settings_page(
                 "imap_ready": mail_settings.imap_configured,
                 "smtp_ready": bool(mail_settings.email_enabled and mail_settings.smtp_configured),
                 "imap_password_set": bool(mail_settings.imap_password),
+                "appetite_guides": db.execute(
+                    select(AppetiteGuide).order_by(AppetiteGuide.created_at.desc())
+                ).scalars().all(),
+                "active_guide": db.execute(
+                    select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True)).limit(1)
+                ).scalar_one_or_none(),
             }
         )
     return templates.TemplateResponse(request, "settings.html", _base_ctx(request, user, **ctx))
@@ -1932,6 +1991,71 @@ def api_settings_update_profile(
             pass
     db.commit()
     return RedirectResponse(url="/settings?msg=Your+name+has+been+updated.", status_code=303)
+
+
+@app.post("/api/settings/my-email", dependencies=[Depends(require_csrf)])
+def api_settings_connect_my_email(
+    provider: str = Form("google"),
+    email: str = Form(...),
+    user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    clean_provider = provider.strip().lower()
+    if clean_provider not in {"google", "outlook"}:
+        return RedirectResponse(url="/settings?err=Select+Google+or+Outlook.#my-email", status_code=303)
+    clean_email = email.strip().lower()[:140]
+    if not clean_email or "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+        return RedirectResponse(url="/settings?err=Enter+a+valid+email+address.#my-email", status_code=303)
+
+    payload = json.dumps(
+        {
+            "provider": clean_provider,
+            "email": clean_email,
+            "connected_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+    )
+    key = f"user_email_conn:{user.id}"
+    row = db.get(AppSetting, key)
+    if row is None:
+        db.add(AppSetting(key=key, value=payload, updated_by_user_id=user.id))
+    else:
+        row.value = payload
+        row.updated_by_user_id = user.id
+
+    label = "Google" if clean_provider == "google" else "Outlook"
+    db.add(
+        AuditEvent(
+            event_type="USER_EMAIL_CONNECTED",
+            actor_user_id=user.id,
+            actor_email=user.email,
+            details_json={"summary": f"Connected {label} email account ({clean_email}) for broker follow-ups."},
+        )
+    )
+    db.commit()
+    return RedirectResponse(
+        url=f"/settings?msg={quote_plus(f'{label} account connected ({clean_email}).')}#my-email",
+        status_code=303,
+    )
+
+
+@app.post("/api/settings/my-email/disconnect", dependencies=[Depends(require_csrf)])
+def api_settings_disconnect_my_email(
+    user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.get(AppSetting, f"user_email_conn:{user.id}")
+    if row is not None:
+        db.delete(row)
+        db.add(
+            AuditEvent(
+                event_type="USER_EMAIL_DISCONNECTED",
+                actor_user_id=user.id,
+                actor_email=user.email,
+                details_json={"summary": "Disconnected personal email account."},
+            )
+        )
+        db.commit()
+    return RedirectResponse(url="/settings?msg=Email+account+disconnected.#my-email", status_code=303)
 
 
 @app.post("/api/settings/timezone", dependencies=[Depends(require_csrf)])
@@ -2241,6 +2365,7 @@ def documents_page(
 @app.post("/api/admin/appetite-guides/{version}/activate", dependencies=[Depends(require_csrf)])
 def api_admin_activate_guide(
     version: str,
+    next_page: str = Form("", alias="next"),
     actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
     db: Session = Depends(get_db),
 ):
@@ -2260,7 +2385,194 @@ def api_admin_activate_guide(
         )
     )
     db.commit()
-    return RedirectResponse(url=f"/documents?msg=Activated+guide+{quote_plus(version)}.", status_code=303)
+    dest = "/settings" if next_page.strip() == "settings" else "/documents"
+    anchor = "#appetite" if dest == "/settings" else ""
+    return RedirectResponse(url=f"{dest}?msg=Activated+guide+{quote_plus(version)}.{anchor}", status_code=303)
+
+
+def _split_csv_tokens(raw: str, *, upper: bool = False) -> list[str]:
+    items = []
+    for part in (raw or "").split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if upper:
+            tok = tok.upper()
+        if tok not in items:
+            items.append(tok)
+    return items
+
+
+@app.post("/api/admin/appetite-guides", dependencies=[Depends(require_csrf)])
+def api_admin_create_guide(
+    version: str = Form(...),
+    name: str = Form(...),
+    eligible_states: str = Form("OH, IN, MI, IL, PA"),
+    refer_states: str = Form("FL, CA"),
+    min_year_built: int = Form(1960),
+    claim_threshold_usd: int = Form(100000),
+    claim_lookback_years: int = Form(5),
+    authority_underwriter_max_usd: int = Form(10000000),
+    authority_senior_max_usd: int = Form(50000000),
+    eligible_classes: str = Form(""),
+    refer_classes: str = Form(""),
+    excluded_classes: str = Form(""),
+    open_file_cap: int = Form(8),
+    actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    clean_ver = version.strip()[:32]
+    clean_name = name.strip()[:120]
+    if not clean_ver or not clean_name:
+        return RedirectResponse(url="/settings?err=Version+and+title+are+required.#appetite", status_code=303)
+    exists = db.execute(select(AppetiteGuide.id).where(AppetiteGuide.version == clean_ver)).first()
+    if exists is not None:
+        return RedirectResponse(
+            url=f"/settings?err={quote_plus(f'Version {clean_ver} already exists. Use a new version number.')}#appetite",
+            status_code=303,
+        )
+    if authority_underwriter_max_usd <= 0 or authority_senior_max_usd <= authority_underwriter_max_usd:
+        return RedirectResponse(
+            url="/settings?err=Senior+Underwriter+limit+must+be+greater+than+Underwriter+limit.#appetite",
+            status_code=303,
+        )
+
+    current_active = db.execute(select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True))).scalars().first()
+    base_rules = dict(current_active.rules_json) if current_active and current_active.rules_json else {}
+
+    new_rules = {
+        "eligible_states": _split_csv_tokens(eligible_states, upper=True) or list(base_rules.get("eligible_states", [])),
+        "refer_states": _split_csv_tokens(refer_states, upper=True),
+        "min_year_built": int(min_year_built),
+        "claim_threshold_usd": int(claim_threshold_usd),
+        "claim_lookback_years": max(1, int(claim_lookback_years)),
+        "authority_underwriter_max_usd": int(authority_underwriter_max_usd),
+        "authority_senior_max_usd": int(authority_senior_max_usd),
+        "eligible_classes": _split_csv_tokens(eligible_classes, upper=True) or list(base_rules.get("eligible_classes", [])),
+        "refer_classes": _split_csv_tokens(refer_classes, upper=True) or list(base_rules.get("refer_classes", [])),
+        "excluded_classes": _split_csv_tokens(excluded_classes, upper=True) or list(base_rules.get("excluded_classes", [])),
+        "open_file_cap": max(1, int(open_file_cap)),
+    }
+
+    for g in db.execute(select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True))).scalars().all():
+        g.is_active = False
+    db.flush()
+
+    db.add(
+        AppetiteGuide(
+            version=clean_ver,
+            name=clean_name,
+            is_active=True,
+            rules_json=new_rules,
+        )
+    )
+    db.add(
+        AuditEvent(
+            event_type="GUIDE_ACTIVATED",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={"version": clean_ver, "name": clean_name},
+        )
+    )
+    db.commit()
+    return RedirectResponse(
+        url=f"/settings?msg={quote_plus(f'Published and activated appetite guide {clean_ver}.')}#appetite",
+        status_code=303,
+    )
+
+
+@app.post("/api/admin/appetite-guides/upload", dependencies=[Depends(require_csrf)])
+async def api_admin_upload_guide(
+    file: UploadFile = File(...),
+    version_override: str = Form(""),
+    actor: AppUser = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+):
+    from app.services.agents import parse_appetite_guide_document
+
+    orig_name = (file.filename or "appetite_guide.pdf").strip()
+    lower_name = orig_name.lower()
+    if not lower_name.endswith((".pdf", ".md", ".txt")):
+        return RedirectResponse(
+            url="/settings?err=Upload+a+PDF,+Markdown+(.md),+or+text+(.txt)+file.#appetite",
+            status_code=303,
+        )
+    data = await file.read()
+    if not data or len(data) > 10 * 1024 * 1024:
+        return RedirectResponse(
+            url="/settings?err=File+must+be+non-empty+and+under+10+MB.#appetite",
+            status_code=303,
+        )
+
+    current_active = db.execute(select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True))).scalars().first()
+    base_rules = dict(current_active.rules_json) if current_active and current_active.rules_json else None
+
+    try:
+        parsed_ver, parsed_name, new_rules = parse_appetite_guide_document(
+            db,
+            filename=sanitize_filename(orig_name),
+            content_bytes=data,
+            mime_type=file.content_type or ("application/pdf" if lower_name.endswith(".pdf") else "text/plain"),
+            base_rules=base_rules,
+        )
+    except Exception as exc:
+        return RedirectResponse(
+            url=f"/settings?err={quote_plus(f'Could not parse document with AI: {str(exc)[:160]}')}#appetite",
+            status_code=303,
+        )
+
+    chosen_ver = (version_override.strip() or parsed_ver)[:32]
+    if chosen_ver and chosen_ver[0].isdigit():
+        chosen_ver = f"v{chosen_ver}"
+
+    # Auto-bump suffix if this version already exists so uploads never fail unexpectedly
+    existing_vers = {
+        v for (v,) in db.execute(select(AppetiteGuide.version)).all()
+    }
+    final_ver = chosen_ver
+    if final_ver in existing_vers:
+        m = re.match(r"^(v?\d+)\.(\d+)$", chosen_ver, re.IGNORECASE)
+        if m:
+            major, minor = m.group(1), int(m.group(2))
+            while f"{major}.{minor}" in existing_vers:
+                minor += 1
+            final_ver = f"{major}.{minor}"
+        else:
+            n = 2
+            while f"{chosen_ver}-{n}"[:32] in existing_vers:
+                n += 1
+            final_ver = f"{chosen_ver}-{n}"[:32]
+
+    for g in db.execute(select(AppetiteGuide).where(AppetiteGuide.is_active.is_(True))).scalars().all():
+        g.is_active = False
+    db.flush()
+
+    db.add(
+        AppetiteGuide(
+            version=final_ver,
+            name=parsed_name,
+            is_active=True,
+            rules_json=new_rules,
+        )
+    )
+    db.add(
+        AuditEvent(
+            event_type="GUIDE_ACTIVATED",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            details_json={
+                "version": final_ver,
+                "name": parsed_name,
+                "source_file": sanitize_filename(orig_name),
+                "parsed_by": "AI",
+            },
+        )
+    )
+    db.commit()
+    return RedirectResponse(
+        url=f"/settings?msg={quote_plus(f'Parsed {sanitize_filename(orig_name)} and activated appetite guide {final_ver}.')}#appetite",
+        status_code=303,
+    )
 
 
 @app.post("/api/admin/inbox/seed", dependencies=[Depends(require_csrf)])
